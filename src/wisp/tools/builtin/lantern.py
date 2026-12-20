@@ -109,9 +109,13 @@ def tools() -> list[Tool]:
     return [
         Tool("lantern_note",
              "Save what the user dictates as a new voice note in their Lantern vault, only when "
-             "they ask to. Pass their words as text, as they said them. The user sees the whole "
-             "text and must approve it before it is saved.",
-             obj({"text": string("The note, in the user's own words")}, ["text"]),
+             "they ask to. Pass only the note's content, word for word as they said it, without "
+             "the request itself: leave out phrases like 'note for Lantern' or 'save this to "
+             "Lantern'. If they asked for a note but gave no content, ask what it should say "
+             "instead of calling this. The user sees the whole text and must approve it before "
+             "it is saved.",
+             obj({"text": string("The note's content in the user's own words, without the "
+                                 "request phrase ('note for Lantern …')")}, ["text"]),
              lantern_note, "lantern", risk=Risk.CONFIRM, prepare=prepare, schedulable=False,
              summary=lambda a: f"Save this voice note to Lantern:\n\n{a['text']}"),
     ]

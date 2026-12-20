@@ -668,3 +668,6 @@ acceptance step needs real hardware/API key and is listed in `MANUAL_TESTS.md` (
 - 2026-12-20: `lantern-voice-note` merged into main. The month view now opens on the calendar tab's own clock
   instead of `date.today()`, so `test_tab_offline_reconnect_and_month_view` no longer fails once the real
   date leaves October 2026.
+- 2026-12-20: `lantern_note`'s description tells the model to pass only the note's content, not the request
+  phrase ("note for Lantern"), and to ask for the content when there is none: the first real note saved just
+  the trigger words.
