@@ -541,6 +541,12 @@ acceptance step needs real hardware/API key and is listed in `MANUAL_TESTS.md` (
   exists) — `test_uninstall.py` (6: found only when installed, the waiter's command, waits then starts, no
   start while Wisp runs, waiting on a real process, never from source, the Settings button and its
   confirmation), `test_packaging.py::test_installer_agrees_with_the_app`; D-061; MT-125
+- [x] R.5 Lantern voice notes, capture only — `tools/builtin/lantern.py` (`lantern_note`, group `lantern`,
+  off by default, never auto-approved), `Tool.prepare` in `tools/base.py`/`dispatcher.py` (cleaned and
+  checked before the card), the card shows the whole text (`ui/confirm_card.py`), Settings → Loadout →
+  "Lantern vault folder" — `test_lantern.py` (clean-up and refusals before the card, no vault, one clock,
+  exact content, no overwrite, Cancel, re-check, junctions at `raw/` and `raw/notes/`, only `text`, the
+  Settings field; opt-in run of Lantern's lint with `LANTERN_REPO`); D-062; MT-126
 - [x] R.3 `Wisp.exe --mic-check [report.json]` — `audio/mic_report.py`, `__main__.py`; 1.5 s, levels only, a
   verdict and an exit code — `test_mic_check.py` (4 new: working, silent vs blocked, not opening, exit code);
   run on this PC from source and from the exe for MT-116; D-060
@@ -658,3 +664,4 @@ acceptance step needs real hardware/API key and is listed in `MANUAL_TESTS.md` (
   on, so MT-116's answer is the input, not Windows privacy.
 - 2026-10-21: v0.1.1 (the uninstaller in the Start menu and Settings → General, D-061); notes in
   `docs/releases/v0.1.1.md`, published by CI from the tag.
+- 2026-12-20: Lantern voice notes (D-062), on the local branch `lantern-voice-note` for the owner to merge.

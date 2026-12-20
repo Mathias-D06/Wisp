@@ -1566,3 +1566,39 @@ Decisions:
   - The waiter takes no mutex and starts nothing else. It exits straight away, before the
     uninstaller asks for confirmation and removes the files.
 * Tests never start a real uninstaller: fake folders and fake process launchers only.
+
+## D-062 Lantern voice notes, capture only (2026-12-20)
+Request: a Wisp hook for Lantern, the owner's second brain (Lantern `docs/plans/phase-6.md`,
+"Voice-note contract", and its decisions W1-W6, P1-P6). A dictated note goes into the vault's
+`raw/` folder; once Lantern ingests it, it counts as the owner's own words. So a note is written
+only after the owner approved its exact text, and Wisp never reads the vault or sends it anywhere.
+
+Decisions:
+* **One tool, `lantern_note(text)`, in a new skill group `lantern`, off by default.** It stays off
+  when the group is new to saved settings too (`OFF_BY_DEFAULT`, beside terminal and input). The
+  schema has only `text`; other arguments (a file name, a folder) are dropped by the schema check
+  and never reach the handler. Not schedulable: a routine replaying a stored note makes no sense.
+* **Confirm tier, never auto-approved** (`NEVER_AUTO_APPROVE`). A spoken "yes" counts, as for every
+  confirm-tier tool (D-012): it is the owner's own transcribed reply to the card.
+* **Cleaned before the card, through a new `Tool.prepare(services, args)` hook** that the
+  dispatcher runs after the schema check and before the safety decision. It trims, turns `\r\n`
+  and `\r` into `\n` and refuses empty text, any control character (Unicode category Cc) other
+  than `\n` and `\t`, and more than 4,000 characters. An unset or invalid vault is refused here too,
+  so the owner is never asked to approve a note that can't be saved. The pending action holds the
+  cleaned text, so the card shows exactly the text that is written.
+* **The card shows the whole summary**: a read-only, plain-text `QTextEdit` (rich text would hide
+  `<b>` and the like), up to 320 px tall, then it scrolls. It used to cut summaries at 300 characters.
+* **Vault = a folder with `wiki/` and `graph/graph.json`**, set in Settings → Loadout → "Lantern
+  vault folder" (a folder picker that refuses a non-vault). Checked again when the note is written.
+* **Writing**: one `datetime.now()` (local time) gives the name `raw/notes/YYYY-MM-DD-HHMMSS-voice.md`
+  and the heading `# Voice note, YYYY-MM-DD HH:MM`, then a blank line, the text and a final newline;
+  no frontmatter. `raw/` and `raw/notes/` are created one level at a time, and refused if either
+  is a symlink or a junction (`Path.is_junction`, Python 3.12) or `raw/notes` resolves anywhere but
+  `<vault>/raw/notes`. The file is created with `open(path, "x")`, so nothing is overwritten; a
+  taken name becomes `-voice-2.md` … `-voice-99.md`, then it fails. A failed write removes only the
+  file it just created.
+* **The model is told only `raw/notes/<name>`**; error messages carry no path (OS errors are
+  reworded). No git, no reads of the vault's notes, nothing changed or deleted.
+* Tests use a temporary fake vault (`tests/test_lantern.py`); junctions are made with
+  `cmd /c mklink /J`. One opt-in test runs Lantern's own `tools/lint_wiki.py` on a copy of
+  `$LANTERN_REPO/app/fixtures/vault` when `LANTERN_REPO` is set, so CI needs no Lantern checkout.

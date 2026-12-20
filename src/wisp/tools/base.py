@@ -51,6 +51,9 @@ class Tool:
     escalate_when_tainted: bool = False
     """A SAFE tool that needs confirmation right after untrusted content was read."""
     summary: Callable[[dict[str, Any]], str] | None = None
+    prepare: Callable[[Any, dict[str, Any]], dict[str, Any]] | None = None
+    """(services, args) → args: cleans and checks validated arguments before any card is
+    shown; a ToolError refuses the call."""
     runs_on: Literal["worker", "ui", "async"] = "worker"
     timeout_s: float = 30.0
     schedulable: bool = True

@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
@@ -10,6 +12,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QColorDialog,
     QComboBox,
+    QFileDialog,
     QFormLayout,
     QGridLayout,
     QGroupBox,
@@ -29,6 +32,7 @@ from wisp.settings import (
     VOICES,
     Settings,
 )
+from wisp.tools.builtin.lantern import is_vault
 from wisp.ui import theme
 from wisp.ui.settings.base import SettingsPage, hint
 from wisp.ui.theme import ACCENTS
@@ -51,6 +55,7 @@ SKILLS = {
     "clipboard": "Clipboard and its history",
     "terminal": "Run terminal commands",
     "input": "Raw mouse and keyboard control",
+    "lantern": "Lantern voice notes (capture only)",
 }
 NEEDS_SAFETY = {"terminal": "allow_terminal", "input": "allow_raw_input"}
 
@@ -147,6 +152,28 @@ class LoadoutPage(SettingsPage):
             self.skills[group] = box
             grid.addWidget(box, index // 2, index % 2)
         layout.addWidget(skills_box)
+
+        lantern_box = QGroupBox("Lantern")
+        lantern_form = QFormLayout(lantern_box)
+        vault_row = QHBoxLayout()
+        self.vault = QLabel()
+        self.vault.setProperty("secondary", True)
+        self.vault.setWordWrap(True)
+        self.vault_path = ""
+        choose_vault = QPushButton("Choose…")
+        choose_vault.setAccessibleName("Choose the Lantern vault folder")
+        choose_vault.clicked.connect(self._choose_vault)
+        clear_vault = QPushButton("Clear")
+        clear_vault.setAccessibleName("Clear the Lantern vault folder")
+        clear_vault.clicked.connect(lambda: self._set_vault(""))
+        vault_row.addWidget(self.vault, 1)
+        vault_row.addWidget(choose_vault)
+        vault_row.addWidget(clear_vault)
+        lantern_form.addRow("Lantern vault folder", vault_row)
+        self.vault_hint = hint("Voice notes are saved to raw/notes in this folder, only after you "
+                               "approve their text. Wisp never reads or sends the vault's notes.")
+        lantern_form.addRow(self.vault_hint)
+        layout.addWidget(lantern_box)
         layout.addStretch(1)
 
     def _swatch(self, color: str, name: str) -> QPushButton:
@@ -185,7 +212,28 @@ class LoadoutPage(SettingsPage):
         length = len(self.custom.toPlainText())
         self.custom_count.setText(f"{length}/{CUSTOM_PERSONALITY_MAX}")
 
+    def _set_vault(self, folder: str) -> None:
+        self.vault_path = folder
+        if not folder:
+            self.vault.setText("Not set")
+        elif is_vault(Path(folder)):
+            self.vault.setText(folder)
+        else:
+            self.vault.setText(f"{folder} (not a Lantern vault: it needs a wiki folder and "
+                               "graph/graph.json)")
+
+    def _choose_vault(self) -> None:
+        folder = QFileDialog.getExistingDirectory(self, "Lantern vault folder", self.vault_path)
+        if not folder:
+            return
+        if not is_vault(Path(folder)):
+            self.vault.setText(f"{folder} is not a Lantern vault (it needs a wiki folder and "
+                               "graph/graph.json). Nothing changed.")
+            return
+        self._set_vault(str(Path(folder)))
+
     def load(self, settings: Settings) -> None:
+        self._set_vault(settings.lantern.vault)
         loadout = settings.loadout
         self.voice.setCurrentText(loadout.voice)
         self.personality.setCurrentIndex(max(0, self.personality.findData(loadout.personality)))
@@ -208,6 +256,7 @@ class LoadoutPage(SettingsPage):
         loadout.accent = self.accent
         loadout.reduce_motion = self.reduce_motion.isChecked()
         loadout.skills = [g for g, box in self.skills.items() if box.isChecked()]
+        settings.lantern.vault = self.vault_path
 
     def _change_wallpaper(self) -> None:
         self._open_wallpaper(self)

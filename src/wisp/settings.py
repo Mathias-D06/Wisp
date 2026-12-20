@@ -41,9 +41,12 @@ TOOL_GROUPS = [
     "clipboard",
     "terminal",
     "input",
+    "lantern",
 ]
 """Skill groups the user can switch on or off in the Loadout (terminal/input also need Safety)."""
-LEGACY_GROUPS = [g for g in TOOL_GROUPS if g != "calendar"]
+OFF_BY_DEFAULT = ("terminal", "input", "lantern")
+"""Groups that start off, also when they are new to saved settings (lantern: D-062)."""
+LEGACY_GROUPS = [g for g in TOOL_GROUPS if g not in ("calendar", "lantern")]
 """The groups that existed before ``known_skills`` was saved: any group not in a saved
 ``known_skills`` is new, so it starts switched on (2026-10-13, part 4)."""
 
@@ -58,6 +61,7 @@ VOICES = [
 NEVER_AUTO_APPROVE = frozenset({
     "run_command", "mouse_click", "press_keys", "type_text", "delete_to_recycle_bin", "power",
     "click_element", "type_into_field", "open_path", "schedule_task", "delete_scheduled_task",
+    "lantern_note",
 })
 """Tools whose confirmation can never be switched off (irreversible, purchase-capable or blind
 actions; DECISIONS.md D-034). Enforced by validate() and again by the safety policy."""
@@ -139,7 +143,7 @@ class LoadoutSettings:
     accent: str = "#7c5cff"
     reduce_motion: bool = False
     skills: list[str] = field(
-        default_factory=lambda: [g for g in TOOL_GROUPS if g not in ("terminal", "input")]
+        default_factory=lambda: [g for g in TOOL_GROUPS if g not in OFF_BY_DEFAULT]
     )
     known_skills: list[str] = field(default_factory=lambda: list(TOOL_GROUPS))
 
@@ -197,6 +201,11 @@ class SafetySettings:
 
 
 @dataclass
+class LanternSettings:
+    vault: str = ""  # the Lantern vault folder lantern_note writes into (D-062); "" = not set
+
+
+@dataclass
 class SchedulerSettings:
     one_off_grace_hours: int = 12
     recurring_grace_minutes: int = 60
@@ -215,6 +224,7 @@ class Settings:
     share: ShareSettings = field(default_factory=ShareSettings)
     screen_assist: ScreenAssistSettings = field(default_factory=ScreenAssistSettings)
     discreet: DiscreetSettings = field(default_factory=DiscreetSettings)
+    lantern: LanternSettings = field(default_factory=LanternSettings)
 
     def to_dict(self) -> dict[str, Any]:
         return dataclasses.asdict(self)
@@ -238,9 +248,9 @@ class Settings:
 
 def _switch_on_new_skills(loadout: LoadoutSettings) -> None:
     """Skill groups added since the settings were saved start on (terminal and input never:
-    they also need a Safety switch)."""
+    they also need a Safety switch; lantern never: it writes into the user's vault)."""
     for group in TOOL_GROUPS:
-        if (group not in loadout.known_skills and group not in ("terminal", "input")
+        if (group not in loadout.known_skills and group not in OFF_BY_DEFAULT
                 and group not in loadout.skills):
             loadout.skills.append(group)
     loadout.known_skills = list(TOOL_GROUPS)

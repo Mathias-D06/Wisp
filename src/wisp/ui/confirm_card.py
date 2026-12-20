@@ -1,14 +1,29 @@
-"""Confirmation card: Yes/No for confirm-tier actions, shown near the top of the screen."""
+"""Confirmation card: Yes/No for confirm-tier actions, shown near the top of the screen.
+
+The summary is shown whole, as plain text (never rich text), and scrolls past
+``SUMMARY_MAX_HEIGHT``: what a voice note's card shows is exactly what is written (D-062).
+"""
 
 from __future__ import annotations
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
-from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtGui import QGuiApplication, QTextOption
+from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QTextEdit,
+    QVBoxLayout,
+    QWidget,
+)
 
 from wisp.tools.base import Origin
 from wisp.tools.confirm import ConfirmationManager, PendingAction
 from wisp.ui import motion, theme
+
+CARD_WIDTH = 420
+SUMMARY_MAX_HEIGHT = 320
 
 
 class _Bridge(QObject):
@@ -40,8 +55,14 @@ class ConfirmCard(QWidget):
         layout.setSpacing(theme.SPACE["s"])
         self.title = QLabel("Wisp needs your OK")
         self.title.setProperty("heading", True)
-        self.summary = QLabel()
-        self.summary.setWordWrap(True)
+        self.summary = QTextEdit()
+        self.summary.setReadOnly(True)
+        self.summary.setAcceptRichText(False)
+        self.summary.setFrameShape(QFrame.Shape.NoFrame)
+        self.summary.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+        self.summary.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.summary.setStyleSheet("QTextEdit { background: transparent; }")
+        self.summary.setAccessibleName("What Wisp will do")
         self.hint = QLabel()
         self.hint.setProperty("muted", True)
         self.hint.setProperty("caption", True)
@@ -59,7 +80,7 @@ class ConfirmCard(QWidget):
         layout.addWidget(self.summary)
         layout.addWidget(self.hint)
         layout.addLayout(buttons)
-        self.setFixedWidth(420)
+        self.setFixedWidth(CARD_WIDTH)
         self._expiry = QTimer(self)
         self._expiry.timeout.connect(self._prune)
         self._expiry.start(1000)
@@ -88,7 +109,8 @@ class ConfirmCard(QWidget):
             self.hide()
             return
         item = self._items[-1]
-        self.summary.setText(item.summary[:300])
+        self.summary.setPlainText(item.summary)
+        self._fit_summary()
         if item.origin == Origin.SCHEDULE:
             self.title.setText("A scheduled task needs your OK")
             self.hint.setText("Click Yes to run this step or No to skip it.")
@@ -103,6 +125,16 @@ class ConfirmCard(QWidget):
         self.raise_()
         if appearing:
             motion.window_fade(self, show=True)
+
+    def _fit_summary(self) -> None:
+        """As tall as the text up to SUMMARY_MAX_HEIGHT, then it scrolls."""
+        margins = self.layout().contentsMargins()
+        width = CARD_WIDTH - margins.left() - margins.right() - 2 * theme.SPACE["l"] - 2
+        document = self.summary.document()
+        document.setTextWidth(width - 2 * document.documentMargin())
+        height = int(document.size().height()) + 2
+        self.summary.setFixedHeight(min(height, SUMMARY_MAX_HEIGHT))
+        self.summary.verticalScrollBar().setValue(0)
 
     def _approve(self) -> None:
         if self._items:

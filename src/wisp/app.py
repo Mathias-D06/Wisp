@@ -63,6 +63,7 @@ from wisp.tools.builtin import calendar as calendar_tools
 from wisp.tools.builtin import core as core_tools
 from wisp.tools.builtin import discreet as discreet_tools
 from wisp.tools.builtin import files as files_tools
+from wisp.tools.builtin import lantern as lantern_tools
 from wisp.tools.builtin import memory as memory_tools
 from wisp.tools.builtin import raw_input as raw_input_tools
 from wisp.tools.builtin import schedule as schedule_tools
@@ -306,7 +307,8 @@ class WispApp(QObject):
     def _register_tools(self) -> None:
         for module in (core_tools, apps_tools, windows_tools, web_tools, screen_tools, ui_tools,
                        files_tools, share_tools, todo_tools, calendar_tools, memory_tools,
-                       system_tools, terminal_tools, raw_input_tools, discreet_tools):
+                       system_tools, terminal_tools, raw_input_tools, discreet_tools,
+                       lantern_tools):
             self.registry.register_all(module.tools())
         self.registry.register_all(schedule_tools.tools(self.registry))
 

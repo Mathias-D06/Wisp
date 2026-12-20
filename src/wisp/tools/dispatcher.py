@@ -129,6 +129,8 @@ class Dispatcher:
             return self._log_result(origin, name, args, "deny", error)
         try:
             clean = validate_args(tool.parameters, args)
+            if tool.prepare is not None:
+                clean = tool.prepare(self.services, clean)
         except ToolError as exc:
             return self._log_result(origin, name, args, "invalid", {"ok": False, "error": str(exc)})
 
