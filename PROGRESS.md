@@ -665,3 +665,6 @@ acceptance step needs real hardware/API key and is listed in `MANUAL_TESTS.md` (
 - 2026-10-21: v0.1.1 (the uninstaller in the Start menu and Settings → General, D-061); notes in
   `docs/releases/v0.1.1.md`, published by CI from the tag.
 - 2026-12-20: Lantern voice notes (D-062), on the local branch `lantern-voice-note` for the owner to merge.
+- 2026-12-20: `lantern-voice-note` merged into main. The month view now opens on the calendar tab's own clock
+  instead of `date.today()`, so `test_tab_offline_reconnect_and_month_view` no longer fails once the real
+  date leaves October 2026.

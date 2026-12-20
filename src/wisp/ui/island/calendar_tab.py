@@ -94,10 +94,11 @@ class MonthGrid(QWidget):
 
     day_clicked = Signal(object)
 
-    def __init__(self, parent=None):
+    def __init__(self, today: date | None = None, parent=None):
         super().__init__(parent)
-        self.month = date.today().replace(day=1)
-        self.today = date.today()
+        # The tab passes its own clock's date, so the month view shares the agenda's "today".
+        self.today = today or date.today()
+        self.month = self.today.replace(day=1)
         self.selected = self.today
         self.dots: dict[date, list[str]] = {}
         self.setMinimumHeight(6 * 34 + 22)
@@ -219,7 +220,7 @@ class CalendarTab(QWidget):
         nav.addWidget(self.month_title, 1, Qt.AlignmentFlag.AlignCenter)
         nav.addWidget(following)
         month_layout.addLayout(nav)
-        self.grid = MonthGrid()
+        self.grid = MonthGrid(self._now().date())
         self.grid.day_clicked.connect(lambda _day: self._fill_day())
         month_layout.addWidget(self.grid)
         self.day_list = QWidget()
