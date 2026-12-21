@@ -54,6 +54,7 @@ def test_one_off_runs_notifies_and_disables(db, tmp_path):
         assert scheduler.next_run(task.id) is not None
         wait_for(lambda: h.ran == ["Open Spotify"])
         wait_for(lambda: not h.store.get(task.id).enabled)
+        wait_for(lambda: h.notes)  # disabled just before the notification is sent
         assert h.notes[0][0] == "Routine done: Open Spotify"
         assert h.store.get(task.id).last_result == "✓ open Spotify"
     finally:
