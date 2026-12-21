@@ -9,6 +9,7 @@ from __future__ import annotations
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 
+from wisp.ui import theme
 from wisp.ui.orb import paint_orb, state_color
 
 ICON_SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)
@@ -21,14 +22,15 @@ def orb_pixmap(size: int, accent: str, state: str = "idle", badge: str = "") -> 
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     small = size <= 24
     # Small icons: the core fills more of the square and the halo stays faint.
+    # The app's mark stays the classic sphere in every style: it's the exe and tray identity.
     paint_orb(painter, size, state_color(state, accent), glow=0.25 if small else 0.6,
-              scale=1.45 if small else 1.15)
+              scale=1.45 if small else 1.15, kind="sphere")
     if badge:
         # A dot in the corner while Wisp is watching the screen (D-052), ringed so it shows
         # on light and dark taskbars.
         diameter = max(6.0, size * 0.42)
         dot = QRectF(size - diameter - 0.5, size - diameter - 0.5, diameter, diameter)
-        painter.setPen(QPen(QColor(0, 0, 0, 200), max(1.0, size / 24)))
+        painter.setPen(QPen(theme.qcolor(theme.BADGE_RING), max(1.0, size / 24)))
         painter.setBrush(QColor(badge))
         painter.drawEllipse(dot)
     painter.end()

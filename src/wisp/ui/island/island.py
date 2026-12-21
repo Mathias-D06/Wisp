@@ -26,10 +26,10 @@ from pathlib import Path
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (
+    QActionGroup,
     QColor,
     QCursor,
     QGuiApplication,
-    QImage,
     QLinearGradient,
     QPainter,
     QPainterPath,
@@ -46,6 +46,8 @@ from wisp.ui.island.panel import ExpandedPanel, island_stylesheet
 from wisp.ui.island.reveal import Dwell, hot_zone, in_zone
 from wisp.ui.island.spring import SpringSet
 from wisp.ui.theme import ISLAND
+from wisp.ui.themes import surface
+from wisp.ui.themes.surface import draw_nine_slice, paint_shadows, shadow_extent, shadow_tile
 from wisp.ui.widgets import IconButton
 from wisp.winapi import fullscreen
 from wisp.winapi import windows as win
@@ -101,27 +103,12 @@ class Layer:
         stagger = ISLAND.row_stagger_ms * max(0, len(self.rows) - 1)
         return (now - self.start) * 1000 < self.in_ms + stagger
 
-
 # ----- the shadow --------------------------------------------------------------------------------
-def shadow_tile(radius: int, blur: int, alpha: int) -> QImage:
-    """A blurred rounded square for nine-slice drawing: corners are (radius + 2·blur) wide."""
-    from PIL import Image, ImageDraw, ImageFilter
-
-    extent = 2 * blur
-    corner = radius + extent
-    side = 2 * corner + 1
-    mask = Image.new("L", (side, side), 0)
-    ImageDraw.Draw(mask).rounded_rectangle((extent, extent, side - 1 - extent, side - 1 - extent),
-                                           radius, fill=alpha)
-    mask = mask.filter(ImageFilter.GaussianBlur(blur / 2))
-    rgba = Image.merge("RGBA", (*(Image.new("L", mask.size, 0),) * 3, mask))
-    data = rgba.tobytes()
-    return QImage(data, side, side, side * 4, QImage.Format.Format_RGBA8888).copy()
-
-
 class ShadowLayer(QWidget):
-    """The island's soft shadow, in its own window that never takes input (WS_EX_TRANSPARENT via
-    Qt::WindowTransparentForInput), so it can't catch clicks meant for the app underneath."""
+    """The island's shadow, in its own window that never takes input (WS_EX_TRANSPARENT via
+    Qt::WindowTransparentForInput), so it can't catch clicks meant for the app underneath.
+    Classic draws one soft drop shadow; a style can set its own list (``Tokens.island_shadow``:
+    paired soft shadows, a hard offset block)."""
 
     def __init__(self, size) -> None:
         super().__init__(None, FLAGS | Qt.WindowType.WindowTransparentForInput
@@ -135,6 +122,10 @@ class ShadowLayer(QWidget):
         self._tile = shadow_tile(ISLAND.expanded_radius, ISLAND.shadow_blur, ISLAND.shadow_alpha)
 
     def outer(self, rect: QRectF) -> QRectF:
+        shadows = theme.current_tokens().island_shadow
+        if shadows:
+            e = shadow_extent(shadows)
+            return rect.adjusted(-e, -e, e, e)
         e = 2 * ISLAND.shadow_blur
         return rect.adjusted(-e, -e + SHADOW_OFFSET, e, e + SHADOW_OFFSET)
 
@@ -150,25 +141,16 @@ class ShadowLayer(QWidget):
         if self.strength <= 0 or self.rect_.isEmpty():
             return
         painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         painter.setOpacity(self.strength)
-        draw_nine_slice(painter, self.outer(self.rect_), self._tile)
+        shadows = theme.current_tokens().island_shadow
+        if shadows:
+            paint_shadows(painter, self.rect_, geometry.corner_radius(self.rect_.height()),
+                          shadows, tile_radius=ISLAND.expanded_radius)
+        else:
+            draw_nine_slice(painter, self.outer(self.rect_), self._tile)
         painter.end()
-
-
-def draw_nine_slice(painter: QPainter, outer: QRectF, tile: QImage) -> None:
-    c = (tile.width() - 1) / 2  # corner size
-    mid_w, mid_h = outer.width() - 2 * c, outer.height() - 2 * c
-    x0, y0, x1, y1 = outer.left(), outer.top(), outer.right() - c, outer.bottom() - c
-    for tx, ty, sx, sy in ((x0, y0, 0, 0), (x1, y0, c + 1, 0), (x0, y1, 0, c + 1),
-                           (x1, y1, c + 1, c + 1)):
-        painter.drawImage(QRectF(tx, ty, c, c), tile, QRectF(sx, sy, c, c))
-    if mid_w > 0:
-        painter.drawImage(QRectF(x0 + c, y0, mid_w, c), tile, QRectF(c, 0, 1, c))
-        painter.drawImage(QRectF(x0 + c, y1, mid_w, c), tile, QRectF(c, c + 1, 1, c))
-    if mid_h > 0:
-        painter.drawImage(QRectF(x0, y0 + c, c, mid_h), tile, QRectF(0, c, c, 1))
-        painter.drawImage(QRectF(x1, y0 + c, c, mid_h), tile, QRectF(c + 1, c, c, 1))
 
 
 # ----- the island --------------------------------------------------------------------------------
@@ -179,7 +161,9 @@ class Island(QWidget):
     files_dropped = Signal(list)  # paths dropped on the island: they go on the shelf (D-051)
     watch_stop_requested = Signal()  # a click on the "Watching" activity's right half (D-052)
     discreet_toggled = Signal(bool)  # the menu's "Discreet mode" (D-053)
+    position_changed = Signal(str)  # user picked a position from the context menu (D-064)
     drop_tab = "Files & Share"
+    EDGE_MARGIN = 12
 
     def __init__(self, voice, accent: str, has_key, media_command, tabs: list,
                  machine: IslandStateMachine | None = None, meter=None):
@@ -197,10 +181,13 @@ class Island(QWidget):
         self.machine = machine or IslandStateMachine()
         self.enabled = True
         self.monitor_mode = "primary"
+        self.position = "top-right"  # avoids Dynamic Edge at top-centre (D-064)
+        self.top_offset = 56
+        self.discreet = None  # a DiscreetLook while Discreet mode is on (D-053)
         self._screen = None
         self.setFixedSize(*geometry.canvas_size())
         self.springs = SpringSet(w=ISLAND.idle[0], h=ISLAND.idle[1], split=0.0, gap=0.0,
-                                 lift=0.0, vis=1.0)
+                                 lift=0.0, vis=1.0, hover_t=0.0)
         self.presentation = self.machine.presentation
         self.look = content.Look(theme.palette_for(self))
         self.look.muted = bool(voice.mic.muted)
@@ -218,7 +205,6 @@ class Island(QWidget):
         self.wall = time.time  # wall-clock time for countdowns
         self._last_tick = self.clock()
         self._screen_hooked = False
-        self.discreet = None  # a DiscreetLook while Discreet mode is on (D-053)
         self._pulse_until = 0.0
 
         expanded_main = self._expanded_main()
@@ -283,10 +269,17 @@ class Island(QWidget):
         self.update()
 
     def configure(self, monitor: str, hide_when_idle: bool = True, hide_after_s: int = 6,
-                  keep_for_music: bool = True) -> None:
+                  keep_for_music: bool = True, position: str = "top-right",
+                  top_offset: int = 56) -> None:
+        from wisp.settings import ISLAND_POSITIONS
+
         self.monitor_mode = monitor if monitor in ("primary", "cursor") else "primary"
+        new_pos = position if position in ISLAND_POSITIONS else "top-right"
+        moved = (new_pos != self.position or top_offset != self.top_offset)
+        self.position = new_pos
+        self.top_offset = max(0, min(240, int(top_offset)))
         self.machine.set_autohide(hide_when_idle, hide_after_s * 1000, keep_for_music)
-        self.place()
+        self.place(animate=moved and self.isVisible())
 
     def set_enabled(self, enabled: bool) -> None:
         """Settings → General → Show the Island."""
@@ -329,7 +322,7 @@ class Island(QWidget):
             self._reveal.stop()
 
     def _poll_reveal(self) -> None:
-        """~30 Hz while slid away: has the pointer rested in the top-centre zone?"""
+        """~30 Hz while slid away: has the pointer rested in the edge zone?"""
         pos = QCursor.pos()
         screen = (QGuiApplication.screenAt(pos) if self.monitor_mode == "cursor"
                   else QGuiApplication.primaryScreen())
@@ -337,16 +330,24 @@ class Island(QWidget):
             inside = False
         elif self.discreet is not None:
             width = geometry.discreet_size(self.discreet.style)[0]
-            centre = self.x() + self.width() // 2 if screen is self._screen else None
+            centre = self.x() + round(self._main.center().x()) if screen is self._screen else None
             inside = in_zone(pos, hot_zone(screen.geometry(), centre_x=centre,
-                                           shape_width=width))
+                                           shape_width=width,
+                                           position=self._effective_position()))
         else:
-            inside = in_zone(pos, hot_zone(screen.geometry()))
+            centre = self.x() + round(self._main.center().x()) if screen is self._screen else None
+            inside = in_zone(pos, hot_zone(screen.geometry(), centre_x=centre,
+                                           position=self._effective_position()))
         if self._dwell.update(inside, self.clock()):
             self._dwell.reset()
             self.machine.reveal()
 
     # ----- placement ---------------------------------------------------------------------------
+    def _effective_position(self) -> str:
+        if self.discreet is not None:
+            return "top-centre"
+        return self.position
+
     def _target_screen(self):
         if self.monitor_mode == "cursor":
             screen = QGuiApplication.screenAt(QCursor.pos())
@@ -354,33 +355,56 @@ class Island(QWidget):
                 return screen
         return QGuiApplication.primaryScreen()
 
-    def place(self) -> None:
-        """Top centre of the chosen monitor (below a top-docked taskbar)."""
+    def place(self, animate: bool = False) -> None:
+        """Place the island canvas cleanly at the configured position (avoiding Dynamic Edge)."""
         screen = self._target_screen()
         if screen is None:
             return
         self._screen = screen
         full, work = screen.geometry(), screen.availableGeometry()
-        x = full.x() + (full.width() - self.width()) // 2
+        pos_mode = self._effective_position()
+        align, v_align = geometry.position_axes(pos_mode)
+        if align == "right":
+            x = work.x() + work.width() - self.width() - self.EDGE_MARGIN + ISLAND.shadow_margin
+        elif align == "left":
+            x = work.x() + self.EDGE_MARGIN - ISLAND.shadow_margin
+        else:
+            x = full.x() + (full.width() - self.width()) // 2
+        if v_align == "bottom":
+            y = work.y() + work.height() - self.height()
+        elif pos_mode == "top-centre-offset":
+            y = work.y() + self.top_offset
+        else:
+            y = work.y()
         corner = self._discreet_corner()
+        self._main, self._circle = self._rects()
         if corner is not None:
             width = geometry.discreet_size(self.discreet.style)[0]
             margin = ISLAND.discreet_corner_margin
             centre = (full.x() + margin + width / 2 if corner == "top-left"
                       else full.x() + full.width() - margin - width / 2)
-            x = round(centre - self.width() / 2)  # the canvas may reach past the screen edge
+            x = round(centre - self.width() / 2)
         handle = self.windowHandle()
         if handle is not None and handle.screen() is not screen:
             handle.setScreen(screen)
-        self.move(x, work.y())
-        self.shadow.move(x, work.y())
+        self.panel.setGeometry(self._expanded_main().toAlignedRect())
+        target = QPoint(x, y)
+        if animate and self._moving() and self.isVisible() and self.pos() != target:
+            motion.animate(self, b"pos", self.pos(), target, motion.NORMAL_MS,
+                           easing=motion.EASING_SMOOTH)
+            motion.animate(self.shadow, b"pos", self.shadow.pos(), target, motion.NORMAL_MS,
+                           easing=motion.EASING_SMOOTH)
+        else:
+            self.move(target)
+            self.shadow.move(target)
         self._mask_key = None
         if self.isVisible():
             self._sync_mask()
+        self.update()
 
     def _discreet_corner(self) -> str | None:
         """Discreet mode in a corner, while compact (the open panel and banners use the
-        top centre, where there's room)."""
+        configured position, where there's room)."""
         look = self.discreet
         if look is None or look.position == "top-centre":
             return None
@@ -391,11 +415,16 @@ class Island(QWidget):
     # ----- geometry ----------------------------------------------------------------------------
     def _rects(self) -> tuple[QRectF, QRectF | None]:
         s = self.springs
+        align, v_align = geometry.position_axes(self._effective_position())
         return geometry.shape_rects(self.width(), ISLAND.top, s["w"], s["h"], s["split"],
-                                    s["gap"], s["lift"])
+                                    s["gap"], s["lift"], align=align, v_align=v_align,
+                                    canvas_height=self.height())
 
     def _expanded_main(self) -> QRectF:
-        return geometry.shape_rects(self.width(), ISLAND.top, *ISLAND.expanded)[0]
+        align, v_align = geometry.position_axes(self._effective_position())
+        return geometry.shape_rects(self.width(), ISLAND.top, *ISLAND.expanded,
+                                    align=align, v_align=v_align,
+                                    canvas_height=self.height())[0]
 
     def shape_bounds(self) -> QRectF:
         main, circle = self._main, self._circle
@@ -411,7 +440,8 @@ class Island(QWidget):
                                      discreet=self.discreet.style if self.discreet else None)
         animate = self._moving() and self.isVisible()
         self.springs.retarget(animate, w=target.width, h=target.height, split=target.split,
-                              gap=target.gap, lift=target.lift, vis=target.visible)
+                              gap=target.gap, lift=target.lift, vis=target.visible,
+                              hover_t=1.0 if self._hover else 0.0)
         if not animate:
             self._main, self._circle = self._rects()
         self._wake()
@@ -734,6 +764,21 @@ class Island(QWidget):
         discreet.setCheckable(True)
         discreet.setChecked(self.discreet is not None)
         discreet.toggled.connect(self.discreet_toggled.emit)
+        pos_menu = menu.addMenu("Position")
+        pos_group = QActionGroup(pos_menu)
+        pos_group.setExclusive(True)
+        for key, label in (
+            ("top-right", "Top right"),
+            ("top-left", "Top left"),
+            ("bottom-centre", "Bottom centre"),
+            ("top-centre-offset", "Below top centre"),
+            ("top-centre", "Top centre"),
+        ):
+            action = pos_menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(self.position == key)
+            action.triggered.connect(lambda _c=False, k=key: self.position_changed.emit(k))
+            pos_group.addAction(action)
         menu.addSeparator()
         menu.addAction("Quit Wisp", self.quit_requested.emit)
         return menu
@@ -923,8 +968,15 @@ class Island(QWidget):
         if circle is not None:
             path.addEllipse(circle)
         painter.setOpacity(visible)
-        painter.fillPath(path, QColor(0, 0, 0))
-        self._paint_highlight(painter, main, radius, circle)
+        t = theme.current_tokens()
+        painter.fillPath(path, theme.qcolor(t.island_fill))
+        hover_t = max(0.0, min(1.0, self.springs["hover_t"]))
+        if not surface.paint_island_glass(painter, main, radius, t, circle=circle, hover_t=hover_t):
+            self._paint_highlight(painter, main, radius, circle)
+        if t.island_border:
+            painter.setPen(QPen(theme.qcolor(t.island_border), max(1, t.border)))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawPath(path)
         painter.setOpacity(1.0)
         if self.panel.isVisible():
             return  # the live panel draws the content
@@ -986,10 +1038,14 @@ class Island(QWidget):
             painter.drawEllipse(dot)
 
     def card_anchor(self) -> QPoint:
-        """Where Discreet mode's card goes: just under the line or dot (global, logical px)."""
+        """Where Discreet mode's card goes: under (or above, when bottom-anchored) the island."""
         height = (geometry.discreet_size(self.discreet.style)[1] if self.discreet
                   else ISLAND.idle[1])
-        return QPoint(self.x() + self.width() // 2, self.y() + ISLAND.top + height + 10)
+        _, v_align = geometry.position_axes(self._effective_position())
+        cx = self.x() + round(self._main.center().x())
+        if v_align == "bottom":
+            return QPoint(cx, self.y() + round(self._main.top()) - 10)
+        return QPoint(cx, self.y() + ISLAND.top + height + 10)
 
     def pulse(self) -> None:
         """A notification in Discreet mode: the line or dot brightens briefly."""
@@ -1011,14 +1067,22 @@ class Island(QWidget):
 
     def _moving(self) -> bool:
         """Animated shapes and live content, unless Reduce motion or Discreet mode."""
-        return motion.enabled() and self.discreet is None
+        return motion.enabled("island_springs") and self.discreet is None
 
     def _paint_highlight(self, painter: QPainter, main: QRectF, radius: float,
                          circle: QRectF | None) -> None:
-        """A very subtle 1 px inner highlight, brightest along the top edge."""
+        """A very subtle 1 px inner highlight, brightest along the top edge and boosted on hover."""
+        base_alpha = theme.current_tokens().island_highlight
+        if base_alpha <= 0:
+            return
+        hover_t = max(0.0, min(1.0, self.springs["hover_t"]))
+        alpha = min(255, round(base_alpha + hover_t * 36))
+        light = QColor(theme.current_tokens().island.text)
         gradient = QLinearGradient(0, main.top(), 0, main.top() + min(main.height(), 48))
-        gradient.setColorAt(0.0, QColor(255, 255, 255, ISLAND.highlight_alpha))
-        gradient.setColorAt(1.0, QColor(255, 255, 255, 0))
+        light.setAlpha(alpha)
+        gradient.setColorAt(0.0, light)
+        light.setAlpha(0)
+        gradient.setColorAt(1.0, light)
         pen = QPen(gradient, 1.0)
         painter.setPen(pen)
         painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -1037,12 +1101,14 @@ class Island(QWidget):
             main.center().x() - final.center().x(), main.top() - final.top())
         ratio = pixmap.devicePixelRatio()
         bands = layer.rows or [QRect(0, 0, self.panel.width(), self.panel.height())]
+        moving = self._moving()
         for index, band in enumerate(bands):
             alpha = layer.alpha(now, ISLAND.row_stagger_ms * index)
             if alpha <= 0.01:
                 continue
+            slide = (1.0 - alpha) * 8.0 if moving else 0.0
             painter.setOpacity(alpha * visible)
-            target = QRectF(band).translated(origin)
+            target = QRectF(band).translated(origin.x(), origin.y() + slide)
             source = QRectF(band.x() * ratio, band.y() * ratio, band.width() * ratio,
                             band.height() * ratio)
             painter.drawPixmap(target, pixmap, source)

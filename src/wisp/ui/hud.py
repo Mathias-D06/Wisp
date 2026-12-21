@@ -59,7 +59,7 @@ class Hud(QWidget):
         else:
             self._ticker.stop()
         if appearing:
-            motion.window_fade(self, show=True)
+            motion.window_slide_fade(self, show=True, offset_y=10)
         self.update()
 
     def flash(self, text: str, ms: int = 2500, dot: str | None = None) -> None:
@@ -72,7 +72,7 @@ class Hud(QWidget):
 
     def _fade_out(self) -> None:
         self._ticker.stop()
-        motion.window_fade(self, show=False, finished=self.hide)
+        motion.window_slide_fade(self, show=False, offset_y=10, finished=self.hide)
 
     def _place(self) -> None:
         screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
@@ -87,7 +87,7 @@ class Hud(QWidget):
         rect = QRectF(self.rect()).adjusted(2, 2, -2, -2)
         path = QPainterPath()
         path.addRoundedRect(rect, rect.height() / 2, rect.height() / 2)
-        background = QColor(p.surface2)
+        background = theme.qcolor(p.surface2)
         background.setAlphaF(0.96)
         painter.fillPath(path, background)
         painter.setPen(QColor(p.border))

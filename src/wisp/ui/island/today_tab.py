@@ -47,6 +47,7 @@ class TodayTab(QWidget):
         self.due_toggle = GlyphButton(CALENDAR, "Add a due time")
         self.due_toggle.setCheckable(True)
         self.due = QDateTimeEdit()
+        self.due.setAccessibleName("Due date and time")
         self.due.setDisplayFormat("ddd d MMM HH:mm")
         self.due.setCalendarPopup(True)
         self.due.setVisible(False)

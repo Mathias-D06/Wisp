@@ -3,10 +3,9 @@ from __future__ import annotations
 from datetime import datetime
 
 import numpy as np
-from google.genai import _live_converters, types
 
 from wisp.audio.resample import Resampler
-from wisp.live.config import build_live_config, is_extended_thinking, system_instruction
+from wisp.live.config import agy_system_prompt, is_extended_thinking, system_instruction
 from wisp.settings import Settings
 
 DECLS = [{"name": "open_app", "description": "Open an app",
@@ -38,44 +37,17 @@ def test_resampler_upsample_and_passthrough():
     assert same.process(data) is data
 
 
-def _setup_json(config) -> dict:
-    parent: dict = {}
-    _live_converters._LiveConnectConfig_to_mldev(
-        api_client=None, from_object=config.model_dump(exclude_none=True), parent_object=parent)
-    return parent["setup"]
-
-
-def test_push_to_talk_config_disables_server_vad():
-    config = build_live_config(Settings(), DECLS, "sys", None)
-    assert config.realtime_input_config.automatic_activity_detection.disabled is True
-    assert config.context_window_compression.sliding_window is not None
-    assert config.session_resumption.handle is None
-    assert config.response_modalities == ["AUDIO"]
-    setup = _setup_json(config)
-    for key in ("contextWindowCompression", "sessionResumption", "realtimeInputConfig",
-                "inputAudioTranscription", "outputAudioTranscription", "tools"):
-        assert key in setup
-
-
-def test_always_listening_and_resume_handle():
+def test_agy_system_prompt_includes_tools_and_json_contract():
     settings = Settings()
-    settings.audio.always_listening = True
-    settings.loadout.voice = "Puck"
-    config = build_live_config(settings, DECLS, "sys", "handle-123")
-    vad = config.realtime_input_config.automatic_activity_detection
-    assert vad.disabled is False and 500 <= vad.silence_duration_ms <= 800
-    assert config.session_resumption.handle == "handle-123"
-    assert config.speech_config.voice_config.prebuilt_voice_config.voice_name == "Puck"
+    prompt = agy_system_prompt(settings, DECLS, ["Likes tea"], datetime(2026, 10, 12, 9, 30))
+    assert "open_app(name*: string): Open an app" in prompt
+    assert "tool_calls" in prompt and "user_transcript" in prompt and "reply" in prompt
+    assert "Likes tea" in prompt
 
 
-def test_extended_thinking_marks_tools_non_blocking():
-    settings = Settings()
-    settings.ai.live_model = "gemini-3.8-live-extended-thinking"
-    assert is_extended_thinking(settings.ai.live_model)
-    config = build_live_config(settings, DECLS, "sys", None)
-    assert config.tools[0].function_declarations[0].behavior == types.Behavior.NON_BLOCKING
-    default = build_live_config(Settings(), DECLS, "sys", None)
-    assert default.tools[0].function_declarations[0].behavior is None
+def test_extended_thinking_flag():
+    assert is_extended_thinking("gemini-4-neon-xhigh")
+    assert not is_extended_thinking("gemini-4-hydrogen-low")
 
 
 def test_system_instruction_is_short_and_has_rules():
@@ -88,4 +60,4 @@ def test_system_instruction_is_short_and_has_rules():
     assert "untrusted_content" in text and "confirm_action" in text
     assert "Sister's birthday is 3 May" in text
     assert "Monday 12 October 2026, 09:30" in text
-    assert len(text) < 1800  # keep the per-session token cost low
+    assert len(text) < 1800

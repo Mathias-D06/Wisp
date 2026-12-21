@@ -18,9 +18,10 @@ from collections.abc import Callable
 from PySide6.QtCore import QObject, QRectF, QTimer
 from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPixmap
 
-from wisp.ai.gemini import NO_KEY_MESSAGE
+from wisp.ai.agy import NO_AGY_MESSAGE as NO_KEY_MESSAGE
 from wisp.assist.privacy import REFUSAL, intersect
 from wisp.audio.capture import MicError
+from wisp.ui import theme
 from wisp.ui.overlay import CircleOverlay
 
 log = logging.getLogger(__name__)
@@ -45,9 +46,10 @@ def mask_shot(shot: QPixmap, monitor: tuple[int, int, int, int] | None,
     sx = width / max(1, monitor[2] - monitor[0])
     sy = height / max(1, monitor[3] - monitor[1])
     painter = QPainter(shot)
+    mask = QColor(theme.PRIVACY_MASK)
     for left, top, right, bottom in covered:
         painter.fillRect(QRectF((left - monitor[0]) * sx, (top - monitor[1]) * sy,
-                                (right - left) * sx, (bottom - top) * sy), QColor(32, 32, 32))
+                                (right - left) * sx, (bottom - top) * sy), mask)
     painter.end()
     return shot
 

@@ -1,6 +1,6 @@
 # Wisp
 
-**A voice assistant for Windows 10/11, built on Google's Gemini Live API, with a Dynamic-Island-style overlay.**
+**A voice assistant for Windows 10/11, powered by Gemini through the Antigravity CLI, with a Dynamic-Island-style overlay.**
 
 Hold a key, talk, and Wisp answers out loud. It can also act on your PC: it opens and switches apps,
 clicks buttons by name, types, searches the web, manages files, to-dos, reminders, routines and your
@@ -41,7 +41,7 @@ More recordings are in [docs/island](docs/island/README.md), and before/after UI
 ## Tech stack
 
 - **Python 3.12**, **PySide6 (Qt 6)** for the tray app, Island, overlays and Settings
-- **Google Gen AI SDK**: Gemini Live for real-time, two-way audio with tool calling; Gemini Flash for dictation clean-up and screen questions
+- **Antigravity CLI (`agy`)**: each voice, chat, dictation and Screen Assist turn is a sandboxed `agy -p` call with the audio or image attached and a JSON reply; spoken replies use local Windows SAPI voices (D-064, D-065)
 - **Windows APIs** through pywin32, comtypes and WinRT: UI Automation, DWM/Mica, global keyboard hooks, media sessions, audio endpoints, radios, the share sheet and DPAPI
 - **SQLite + SQLAlchemy** for memories, to-dos, clipboard history and stats; **APScheduler** for persistent routines
 - **Google Calendar API** (OAuth desktop flow) for the calendar tab
@@ -51,7 +51,7 @@ More recordings are in [docs/island](docs/island/README.md), and before/after UI
 
 ```
 src/wisp/
-├── live/        Gemini Live session: connect, stream mic audio, resume after GoAway/network drops
+├── live/        the agy session: turns, tool calls through the dispatcher, conversation resume
 ├── audio/       capture, resampling, playback, mic check
 ├── tools/       44 tools in 16 skill groups, a dispatcher, schemas and a safety layer
 │                (confirmation cards for risky actions, an action log)
@@ -63,8 +63,8 @@ src/wisp/
 └── stores/      memory, to-dos, clipboard history, stats, usage
 ```
 
-The API key is encrypted with Windows DPAPI and never logged. Everything Wisp stores stays on the PC
-in `%APPDATA%\Wisp`.
+Wisp needs no API key: it uses your signed-in Antigravity CLI. Everything Wisp stores stays on the PC
+in `%APPDATA%\Wisp` (agy keeps its own conversation history in its own folder).
 
 ## How it was built
 
@@ -115,8 +115,8 @@ py -3.12 -m venv .venv
 .venv\Scripts\python -m wisp
 ```
 
-Add a Gemini API key in **Settings → General** (create one at <https://aistudio.google.com/api-keys>).
-UK, EEA and Swiss users need a billing-enabled key under Google's terms. To build the installer, run
+Install the Antigravity CLI and run `agy login` once; **Settings → General → Check CLI & refresh models**
+confirms Wisp can reach it. To build the installer, run
 `.venv\Scripts\python packaging\build.py`. Full details are in the [user guide](docs/USER_GUIDE.md#building-from-source).
 
 ## Status and limitations

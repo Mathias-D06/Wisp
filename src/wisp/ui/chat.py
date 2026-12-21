@@ -61,7 +61,7 @@ class ChatPanel(QWidget):
 
     def restyle(self, _palette=None) -> None:
         p = theme.palette_for(self)
-        r = theme.RADIUS_PANEL
+        r = theme.current_tokens().radius_panel
         self.setStyleSheet(f"""
             QFrame#Panel {{ background: {p.surface}; border: 1px solid {p.hairline};
                 border-radius: {r}px; }}

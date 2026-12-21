@@ -1,38 +1,28 @@
-"""Gemini for Screen Assist (D-052), behind a small interface so tests use a fake.
+"""Antigravity CLI (``agy``) backend for Screen Assist (D-052, D-064).
 
-* ``answer``: one stateless ``generate_content`` call (as dictation, D-023: nothing is stored as
-  an Interaction). The conversation so far is sent each time as ``contents``; screenshots are
-  inline JPEG parts (``types.Part.from_bytes``), with ``media_resolution`` LOW for Watch mode.
-  Watch mode asks for JSON (``response_mime_type`` + ``response_json_schema``).
-* ``speak``: the same text read aloud by a Gemini TTS model (``response_modalities=["AUDIO"]``,
-  ``speech_config`` with the voice chosen in Settings → Loadout), 24 kHz mono PCM for the
-  player. The data may come as raw PCM or a WAV file; both are handled.
-* Token counts come back from ``usage_metadata`` for the Stats estimate.
-* Each call holds its ``genai.Client`` in a ``with`` block for the whole request. A temporary
-  client (``make_client(key).models.generate_content(...)``) is garbage-collected as soon as
-  ``.models`` has been read, and ``Client.__del__`` closes its HTTP client before the request is
-  sent: "Cannot send a request, as the client has been closed" (D-054).
-* Busy answers (429, 503) are retried by the SDK with backoff and jitter (``wisp.ai.retry``,
-  D-057); ``on_busy`` lets the card say so. If the text model is still overloaded (503) and
-  Settings → General → "Fallback text model" names another model, that one answers once, and the
-  reply says which model it was.
+* ``answer``: writes inline JPEG/WAV parts into a temporary folder for the duration of the call,
+  runs ``agy -p`` with ``--add-dir`` pointing at that folder, and enforces ``json_schema`` when
+  Watch mode requests structured output. Retries once on busy/rate-limited answers, then falls
+  back to ``fallback_model`` when configured.
+* ``speak``: synthesizes answers locally via Windows SAPI TTS (zero API dependency).
 """
 
 from __future__ import annotations
 
 import io
+import json
 import logging
 import re
+import tempfile
 import wave
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Protocol
 
-from wisp.ai import retry
+from wisp.ai import agy, retry
 
 log = logging.getLogger(__name__)
-
-FALLBACK_ATTEMPTS = 2  # the fallback model gets one retry: the whole wait stays bounded
 
 
 @dataclass
@@ -77,23 +67,6 @@ class AssistModel(Protocol):
     def speak(self, text: str, voice: str) -> Speech: ...
 
 
-def _contents(turns: list[Turn]):
-    from google.genai import types
-
-    contents = []
-    for turn in turns:
-        parts = []
-        for part in turn.parts:
-            if part.text:
-                parts.append(types.Part.from_text(text=part.text))
-            if part.jpeg:
-                parts.append(types.Part.from_bytes(data=part.jpeg, mime_type="image/jpeg"))
-            if part.wav:
-                parts.append(types.Part.from_bytes(data=part.wav, mime_type="audio/wav"))
-        contents.append(types.Content(role=turn.role, parts=parts))
-    return contents
-
-
 def pcm_from(data: bytes, mime_type: str) -> tuple[bytes, int]:
     """(16-bit mono PCM, sample rate) from TTS output: a WAV file or raw L16 PCM."""
     if data[:4] == b"RIFF":
@@ -103,83 +76,105 @@ def pcm_from(data: bytes, mime_type: str) -> tuple[bytes, int]:
     return data, int(match.group(1)) if match else 24000
 
 
-class GeminiAssistModel:
-    def __init__(self, api_key: Callable[[], str], model: Callable[[], str],
-                 tts_model: Callable[[], str],
-                 make_client: Callable[..., object] | None = None,
-                 fallback_model: Callable[[], str] = lambda: "") -> None:
-        """``make_client(key, http_options=…)`` → ``genai.Client`` (the self-check points one
-        at a loopback stand-in for the API)."""
-        self._api_key = api_key
+def _format_turns(turns: list[Turn], temp_dir: Path) -> str:
+    sections: list[str] = []
+    img_idx = 0
+    wav_idx = 0
+    for turn in turns:
+        role_label = "User" if turn.role == "user" else "Assistant"
+        lines: list[str] = []
+        for part in turn.parts:
+            if part.text:
+                lines.append(part.text)
+            if part.jpeg:
+                img_idx += 1
+                path = temp_dir / f"screen_{img_idx}.jpg"
+                path.write_bytes(part.jpeg)
+                lines.append(f"[Image file: {path} — read this file to inspect the screenshot]")
+            if part.wav:
+                wav_idx += 1
+                path = temp_dir / f"question_{wav_idx}.wav"
+                path.write_bytes(part.wav)
+                lines.append(f"[Audio file: {path} — read this file to hear the spoken question]")
+        if lines:
+            sections.append(f"{role_label}:\n" + "\n".join(lines))
+    return "\n\n".join(sections)
+
+
+class AgyAssistModel:
+    def __init__(self, model: Callable[[], str],
+                 fallback_model: Callable[[], str] = lambda: "",
+                 runner: agy.Runner | None = None,
+                 tts: Callable[[str, str], tuple[bytes, int]] | None = None) -> None:
         self._model = model
-        self._tts_model = tts_model
-        self._make_client = make_client
         self._fallback_model = fallback_model
+        self._runner = runner
+        self._tts = tts
 
     def model_name(self) -> str:
         return self._model()
 
-    def _client(self, on_busy: Callable[[str], None] | None = None,
-                attempts: int = retry.ATTEMPTS):
-        from wisp.ai.gemini import make_client
-
-        return (self._make_client or make_client)(
-            self._api_key(), http_options=retry.http_options(on_busy, attempts))
-
     def answer(self, turns: list[Turn], system: str, json_schema: dict | None = None,
                low_resolution: bool = False,
                on_busy: Callable[[str], None] | None = None) -> Reply:
-        from google.genai import types
-
-        config = types.GenerateContentConfig(
-            system_instruction=system,
-            thinking_config=types.ThinkingConfig(thinking_level=types.ThinkingLevel.LOW),
-            media_resolution=(types.MediaResolution.MEDIA_RESOLUTION_LOW if low_resolution
-                              else types.MediaResolution.MEDIA_RESOLUTION_MEDIUM),
-        )
-        if json_schema is not None:
-            config.response_mime_type = "application/json"
-            config.response_json_schema = json_schema
+        del low_resolution  # image resolution is controlled by Capturer downscaling
         model = self._model()
-        try:
-            return self._generate(model, turns, config, on_busy, retry.ATTEMPTS)
-        except Exception as exc:
-            fallback = self._fallback_model().strip()
-            if not retry.is_busy(exc) or not fallback or fallback == model:
-                raise
-            log.warning("%s is still overloaded after %d attempts; asking %s instead", model,
-                        retry.ATTEMPTS, fallback)
-            if on_busy is not None:
-                on_busy(f"Google is busy; asking {fallback} instead…")
-        reply = self._generate(fallback, turns, config, on_busy, FALLBACK_ATTEMPTS)
-        reply.fallback_from = model
-        return reply
+        with tempfile.TemporaryDirectory(prefix="wisp-assist-") as temp_name:
+            temp_dir = Path(temp_name)
+            body = _format_turns(turns, temp_dir)
+            prompt = f"{system}\n\n{body}" if system else body
+            try:
+                return self._run_with_retry(model, prompt, temp_dir, json_schema, on_busy)
+            except Exception as exc:
+                fallback = self._fallback_model().strip()
+                if not agy.is_busy(exc) or not fallback or fallback == model:
+                    raise
+                log.warning("%s is still busy; asking %s instead", model, fallback)
+                if on_busy is not None:
+                    on_busy(f"Model is busy; asking {fallback} instead…")
+                reply = self._run_once(fallback, prompt, temp_dir, json_schema)
+                reply.fallback_from = model
+                return reply
 
-    def _generate(self, model: str, turns: list[Turn], config, on_busy, attempts: int) -> Reply:
-        with self._client(on_busy, attempts) as client:
-            response = client.models.generate_content(
-                model=model, contents=_contents(turns), config=config)
-        usage = response.usage_metadata
-        return Reply(response.text or "",
-                     int(getattr(usage, "prompt_token_count", 0) or 0),
-                     int(getattr(usage, "candidates_token_count", 0) or 0)
-                     + int(getattr(usage, "thoughts_token_count", 0) or 0), model=model)
+    def _run_with_retry(self, model: str, prompt: str, temp_dir: Path,
+                        json_schema: dict | None,
+                        on_busy: Callable[[str], None] | None) -> Reply:
+        try:
+            return self._run_once(model, prompt, temp_dir, json_schema)
+        except Exception as exc:
+            if not agy.is_busy(exc):
+                raise
+            log.warning("%s is busy; retrying once", model)
+            if on_busy is not None:
+                on_busy(retry.busy_text(1, 2))
+            return self._run_once(model, prompt, temp_dir, json_schema)
+
+    def _run_once(self, model: str, prompt: str, temp_dir: Path,
+                  json_schema: dict | None) -> Reply:
+        result = agy.run_prompt(
+            prompt,
+            model=model,
+            effort="low",
+            add_dirs=[temp_dir],
+            json_schema=json_schema,
+            timeout_s=90,
+            runner=self._runner,
+        )
+        if json_schema is not None and isinstance(result.structured_output, (dict, list)):
+            text = json.dumps(result.structured_output)
+        else:
+            text = result.text
+        return Reply(
+            text=text,
+            input_tokens=result.input_tokens,
+            output_tokens=result.output_tokens + result.thinking_tokens,
+            model=model,
+        )
 
     def speak(self, text: str, voice: str) -> Speech:
-        from google.genai import types
+        synth = self._tts or agy.synthesize_speech
+        pcm, rate = synth(text, voice)
+        return Speech(pcm, rate, 0, 0)
 
-        config = types.GenerateContentConfig(
-            response_modalities=["AUDIO"],
-            speech_config=types.SpeechConfig(voice_config=types.VoiceConfig(
-                prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice))))
-        with self._client() as client:
-            response = client.models.generate_content(
-                model=self._tts_model(), contents=text, config=config)
-        usage = response.usage_metadata
-        tokens = (int(getattr(usage, "prompt_token_count", 0) or 0),
-                  int(getattr(usage, "candidates_token_count", 0) or 0))
-        for part in response.candidates[0].content.parts:
-            if part.inline_data and part.inline_data.data:
-                pcm, rate = pcm_from(part.inline_data.data, part.inline_data.mime_type or "")
-                return Speech(pcm, rate, *tokens)
-        return Speech(b"", 24000, *tokens)
+
+GeminiAssistModel = AgyAssistModel

@@ -35,7 +35,7 @@ from concurrent.futures import TimeoutError as FutureTimeout
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 
-from wisp.ai.gemini import describe_error
+from wisp.ai.agy import NO_AGY_MESSAGE, describe_error
 from wisp.assist import prompts
 from wisp.assist.engine import AssistEngine, Blocked, CaptureError, Exchange, Shot, WatchCheck
 
@@ -137,8 +137,8 @@ class ScreenAssist(QObject):
                      "a question is still running" if self.busy else "already listening")
             return
         if not self.has_key():
-            log.info("Screen Assist hotkey: no API key")
-            self.failed.emit("Screen Assist needs your Gemini API key (Settings → General).")
+            log.info("Screen Assist hotkey: agy CLI not found")
+            self.failed.emit(NO_AGY_MESSAGE)
             return
         target = self.settings().screen_assist.capture
         future: Future = Future()
@@ -424,7 +424,7 @@ class Watcher(QObject):
 
     def start(self, minutes: int | None = None) -> bool:
         if not self.has_key():
-            self.error = "Watch mode needs your Gemini API key (Settings → General)."
+            self.error = NO_AGY_MESSAGE
             self.changed.emit()
             return False
         assist = self.settings().screen_assist

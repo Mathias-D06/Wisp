@@ -5,15 +5,16 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import contextlib
 import logging
 from collections.abc import Callable
 from typing import Any
 
-from PySide6.QtCore import QObject, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import Property, QObject, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter
 from PySide6.QtWidgets import QLabel, QPushButton, QWidget
 
-from wisp.ui import iconset, theme
+from wisp.ui import iconset, motion, theme
 from wisp.ui.widgets import IconButton
 
 log = logging.getLogger(__name__)
@@ -70,10 +71,31 @@ class BarChart(QWidget):
         self.accent = QColor(accent)
         self.setFont(theme.ui_font(theme.CAPTION))
         self.values: list[tuple[str, float]] = []
+        self._progress = 1.0
+        self._anim = None
         self.setMinimumHeight(110)
+
+    def _get_progress(self) -> float:
+        return self._progress
+
+    def _set_progress(self, value: float) -> None:
+        self._progress = max(0.0, min(1.0, float(value)))
+        self.update()
+
+    progress = Property(float, _get_progress, _set_progress)
 
     def set_values(self, values: list[tuple[str, float]]) -> None:
         self.values = values
+        if self._anim is not None:
+            with contextlib.suppress(RuntimeError):
+                self._anim.stop()
+            self._anim = None
+        if self.isVisible() and motion.enabled("lists_charts") and values:
+            self._progress = 0.0
+            self._anim = motion.animate(self, b"progress", 0.0, 1.0, 260,
+                                        easing=motion.EASING, category="lists_charts")
+        else:
+            self._progress = 1.0
         self.update()
 
     def paintEvent(self, _event) -> None:
@@ -82,14 +104,18 @@ class BarChart(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         peak = max(v for _, v in self.values) or 1
-        width = self.width() / len(self.values)
+        count = len(self.values)
+        width = self.width() / count
         label_h = 18
         for index, (label, value) in enumerate(self.values):
-            bar_h = (self.height() - label_h - 6) * (value / peak)
+            # Subtle wave stagger across bars
+            delay = 0.05 * index if count > 1 else 0.0
+            local = min(1.0, max(0.0, (self._progress - delay) / max(0.01, 1.0 - delay)))
+            bar_h = (self.height() - label_h - 6) * (value / peak) * local
             rect = QRectF(index * width + width * 0.2, self.height() - label_h - bar_h,
                           width * 0.6, bar_h)
             color = QColor(self.accent)
-            color.setAlpha(255 if index == len(self.values) - 1 else 150)
+            color.setAlpha(255 if index == count - 1 else 150)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(color)
             painter.drawRoundedRect(rect, 3, 3)

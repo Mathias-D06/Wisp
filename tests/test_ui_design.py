@@ -36,15 +36,21 @@ def test_accent_buttons_are_readable_for_any_accent(qapp):
 
 
 def test_no_hard_coded_colours_outside_the_theme():
+    """Every colour comes from the tokens (D-043, D-063): no hex, no ``QColor(0, 0, 0)`` and
+    no ``Qt.GlobalColor.red`` outside the token files."""
     # tokens; data defaults; the phone link's web page (HTML for the phone, not a Qt surface)
-    allowed = {"ui/theme.py", "settings.py", "selfcheck.py", "phone/server.py"}
+    # and QR code (always black on white for phone cameras); test mode's made-up Google calendars
+    # (their colours are data, as Google sends them)
+    allowed = {"ui/theme.py", "settings.py", "selfcheck.py", "phone/server.py", "phone/qr.py",
+               "testmode/sample_calendar.py"}
+    colour = re.compile(r"#[0-9a-fA-F]{6}\b|QColor\(\s*\d|Qt\.GlobalColor\.(?!transparent)\w+")
     offenders = []
     for path in SRC.rglob("*.py"):
         rel = path.relative_to(SRC).as_posix()
-        if rel in allowed:
+        if rel in allowed or rel.startswith("ui/themes/"):
             continue
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-            if re.search(r"#[0-9a-fA-F]{6}\b", line):
+            if colour.search(line):
                 offenders.append(f"{rel}:{number}: {line.strip()}")
     assert offenders == []
 
@@ -381,3 +387,103 @@ def test_calendar_popup_raises_no_point_size_warning_with_the_app_font(qtbot):
     finally:
         qInstallMessageHandler(previous)
         app.setFont(previous_font)
+
+
+# ----- smooth animations (D-064) ------------------------------------------------------------------
+def test_motion_helpers_respect_reduce_motion(qtbot):
+    from PySide6.QtWidgets import QScrollArea, QVBoxLayout, QWidget
+
+    box = QWidget()
+    layout = QVBoxLayout(box)
+    child = QWidget(box)
+    child.setFixedSize(40, 20)
+    layout.addWidget(child)
+    area = QScrollArea()
+    inner = QWidget()
+    inner.setFixedSize(200, 600)
+    area.setWidget(inner)
+    qtbot.addWidget(box)
+    qtbot.addWidget(area)
+    area.resize(200, 150)
+    area.show()
+
+    motion.force(False)
+    motion.slide_fade_in(child, offset_x=12, offset_y=8)
+    assert child.graphicsEffect() is None
+    motion.window_slide_fade(box, show=True, offset_y=10)
+    assert box.windowOpacity() == 1.0
+    motion.smooth_scroll(area, 80)
+    assert area.verticalScrollBar().value() == 80
+
+    motion.force(True)
+    motion.slide_fade_in(child, offset_x=12, offset_y=0, duration=40)
+    assert child.graphicsEffect() is not None
+    motion.window_slide_fade(box, show=True, offset_y=10, duration=40)
+    assert getattr(box, "_wisp_win_anim", None) is not None
+    motion.force(None)
+
+
+def test_bar_chart_and_animated_tab_bar(qtbot):
+    from PySide6.QtWidgets import QHBoxLayout, QPushButton
+
+    from wisp.ui.island.common import BarChart
+    from wisp.ui.island.panel import _AnimatedTabBar
+
+    motion.force(False)
+    chart = BarChart("#7c5cff")
+    qtbot.addWidget(chart)
+    chart.show()
+    chart.set_values([("Mon", 10), ("Tue", 20)])
+    assert chart.progress == pytest.approx(1.0)
+
+    motion.force(True)
+    chart.set_values([("Mon", 5), ("Tue", 30)])
+    assert chart.progress < 1.0  # animating upward
+
+    bar = _AnimatedTabBar()
+    row = QHBoxLayout(bar)
+    a, b = QPushButton("Chat"), QPushButton("Stats")
+    row.addWidget(a)
+    row.addWidget(b)
+    qtbot.addWidget(bar)
+    bar.resize(220, 36)
+    bar.show()
+    bar.move_to(a, animate=False)
+    assert bar.indicator == a.geometry()
+    bar.move_to(b, animate=True)
+    qtbot.waitUntil(lambda: bar.indicator != a.geometry(), timeout=1000)
+    motion.force(None)
+
+
+def test_motion_presets_speed_and_categories(monkeypatch):
+    from wisp.ui.theme import SpringTokens
+
+    motion.force(None)
+    monkeypatch.setattr(motion, "system_animations_enabled", lambda: True)
+
+    motion.configure(False, preset="normal", speed_pct=100)
+    assert motion.enabled("tabs") and motion.enabled("windows")
+    assert motion.scale_duration(180) == 180
+    assert motion.scale_offset(10) == 10
+
+    motion.configure(False, preset="snappy", speed_pct=200, tabs=False)
+    assert not motion.enabled("tabs") and motion.enabled("windows")
+    assert motion.scale_duration(180) < 100
+    base = SpringTokens(400.0, 0.8)
+    snappy = motion.spring_tokens(base)
+    assert snappy.stiffness > base.stiffness and snappy.damping_ratio >= 0.94
+
+    motion.configure(False, preset="expressive", speed_pct=100)
+    assert motion.scale_offset(10) > 10
+    expr = motion.spring_tokens(base)
+    assert expr.damping_ratio < base.damping_ratio
+
+    motion.configure(False, preset="subtle", speed_pct=100)
+    subtle = motion.spring_tokens(base)
+    assert subtle.damping_ratio >= 1.0
+
+    motion.configure(False, preset="off", speed_pct=100)
+    assert not motion.enabled()
+    # Restore clean defaults
+    motion.configure(False, preset="normal", speed_pct=100)
+

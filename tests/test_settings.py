@@ -48,7 +48,7 @@ def test_validation_rejects_bad_values(tmp_path):
     store = SettingsStore(tmp_path / "s.json")
     settings = store.get()
     settings.ai.idle_timeout_min = 0
-    settings.loadout.voice = "Nobody"
+    settings.loadout.voice = "   "
     with pytest.raises(ValueError, match="Idle timeout"):
         store.save(settings)
     assert not (tmp_path / "s.json").exists()
@@ -108,3 +108,61 @@ def test_phone_link_size_limit_default_range_and_old_files():
     assert Settings.from_dict({"general": {}}).share.phone_max_upload_mb == 2048  # saved before
     assert Settings.from_dict({"share": {"phone_max_upload_mb": "big"}}).share \
         .phone_max_upload_mb == 2048
+
+
+def test_legacy_gemini_api_models_migrate_to_agy_defaults():
+    old = {
+        "ai": {
+            "live_model": "gemini-3.8-live",
+            "text_model": "gemini-3.8-flash",
+            "fallback_text_model": "gemini-3.6-flash",
+            "tts_model": "gemini-3.8-flash-tts",
+        }
+    }
+    settings = Settings.from_dict(old)
+    assert settings.ai.live_model == "gemini-4-hydrogen-low"
+    assert settings.ai.dictation_model == "gemini-4-hydrogen-low"
+    assert settings.ai.text_model == "gemini-4-hydrogen-medium"
+    assert settings.ai.fallback_text_model == ""
+    assert settings.ai.tts_model == "sapi"
+
+
+def test_island_position_and_offset_validation():
+    settings = Settings()
+    assert settings.general.island_position == "top-right"
+    assert settings.general.island_top_offset == 56
+    assert validate(settings) == []
+    settings.general.island_position = "middle-nowhere"
+    assert any("position" in p for p in validate(settings))
+    settings.general.island_position = "top-centre-offset"
+    settings.general.island_top_offset = 300
+    assert any("offset" in p for p in validate(settings))
+
+
+def test_animation_settings_defaults_validation_and_migration(tmp_path):
+    settings = Settings()
+    lo = settings.loadout
+    assert lo.animation_preset == "normal"
+    assert lo.animation_speed == 100
+    assert (lo.animate_windows, lo.animate_tabs, lo.animate_lists_charts,
+            lo.animate_island_springs) == (True, True, True, True)
+    assert validate(settings) == []
+
+    lo.animation_preset = "mega-bounce"
+    assert any("animation preset" in p for p in validate(settings))
+    lo.animation_preset = "snappy"
+    lo.animation_speed = 250
+    assert any("Animation speed" in p for p in validate(settings))
+
+    legacy = Settings.from_dict({"loadout": {"reduce_motion": True}})
+    assert legacy.loadout.animation_preset == "off"
+
+    store = SettingsStore(tmp_path / "anim.json")
+    store.update(lambda s: (
+        setattr(s.loadout, "animation_preset", "expressive"),
+        setattr(s.loadout, "animation_speed", 140),
+        setattr(s.loadout, "animate_tabs", False),
+    ))
+    reloaded = SettingsStore(tmp_path / "anim.json").get().loadout
+    assert (reloaded.animation_preset, reloaded.animation_speed, reloaded.animate_tabs) == (
+        "expressive", 140, False)

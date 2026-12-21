@@ -77,15 +77,38 @@ def canvas_size(tokens: IslandTokens = ISLAND) -> tuple[int, int]:
     return int(width + 2 * margin + 0.5), int(height + margin + 0.5)
 
 
+def position_axes(position: str) -> tuple[str, str]:
+    """Map an island position token to ``(horizontal_align, vertical_align)``."""
+    return {
+        "top-right": ("right", "top"),
+        "top-left": ("left", "top"),
+        "bottom-centre": ("center", "bottom"),
+        "top-centre-offset": ("center", "top"),
+        "top-centre": ("center", "top"),
+    }.get(position, ("center", "top"))
+
+
 def shape_rects(canvas_width: float, top: float, width: float, height: float,
                 split: float = 0.0, gap: float = 0.0,
-                lift: float = 0.0) -> tuple[QRectF, QRectF | None]:
-    """The pill and the split circle, centred as a group at the top of the canvas (moved up by
-    ``lift`` while sliding away)."""
+                lift: float = 0.0, *, align: str = "center", v_align: str = "top",
+                canvas_height: float = 0.0,
+                edge_margin: float = ISLAND.shadow_margin) -> tuple[QRectF, QRectF | None]:
+    """The pill and the split circle inside the fixed canvas, anchored to ``align``/``v_align``.
+    When sliding away (``lift`` > 0), top-anchored shapes move up and bottom-anchored shapes move
+    down."""
     has_circle = split >= 1.0
     total = width + (gap + split if has_circle else 0.0)
-    left = (canvas_width - total) / 2
-    main = QRectF(left, top - lift, width, height)
+    if align == "left":
+        left = edge_margin
+    elif align == "right":
+        left = canvas_width - edge_margin - total
+    else:
+        left = (canvas_width - total) / 2
+    if v_align == "bottom" and canvas_height > 0:
+        y = canvas_height - top - height + lift
+    else:
+        y = top - lift
+    main = QRectF(left, y, width, height)
     if not has_circle:
         return main, None
     circle = QRectF(main.right() + gap, main.center().y() - split / 2, split, split)

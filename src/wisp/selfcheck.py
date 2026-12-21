@@ -2,8 +2,8 @@
 everything it needs — every module imports, Qt plugins, SQLite FTS5, DPAPI, PortAudio, WinRT,
 UI Automation (comtypes code generation), APScheduler's SQLite job store, Pillow/mss, the Google
 Calendar client, the phone link and share sheet pieces, Screen Assist's capture-to-request path
-(with the real google-genai client talking to a loopback stand-in), the Gemini SDK types and the
-tool declarations. Nothing touches the network (only 127.0.0.1), the user's data folder, audio
+(with a stand-in for the Antigravity CLI), the agy prompt and the tool declarations. Nothing
+touches the network (only 127.0.0.1), the user's data folder, audio
 output, settings or the clipboard; data goes to a temporary folder.
 
 Exit code 0 when every required check passes. Optional checks (audio devices, media session)
@@ -251,27 +251,22 @@ def _files_share() -> str:
 
 @check("screen_assist")
 def _screen_assist() -> str:
-    """D-052's path as the hotkey runs it, on worker threads like the app: the real Windows
-    calls choose the window (or the whole screen when none can be captured, D-056) → blocked
-    windows masked → downscale → JPEG ("assist-capture"), then the real google-genai client
-    sends it ("screen-assist") — to a loopback stand-in for the API (wisp.ai.loopback, D-054),
-    so nothing leaves the PC. The stand-in answers "503 high demand" once, so the SDK's retry
-    and Wisp's busy note run too (D-057); the answer is then read aloud the same way. The image
-    stays in memory. This path failed in the build of 2026-10-15: the SDK closed a temporary
-    client before sending."""
+    """D-052 / D-064 path without network or API: real Windows capture → blocked windows masked →
+    downscale → JPEG → AgyAssistModel with an in-memory runner (verifies temp dir + --add-dir +
+    busy retry + answer + local TTS hook)."""
+    import subprocess
     from concurrent.futures import Future
 
     from PIL import Image
 
-    from wisp.ai.loopback import GeminiLoopback
-    from wisp.assist.client import GeminiAssistModel
+    from wisp.assist.client import AgyAssistModel
     from wisp.assist.engine import AssistEngine, Capturer, real_window_system
     from wisp.assist.imaging import MAX_EDGE
     from wisp.assist.privacy import Blocklist
 
     system = real_window_system()
     source = "screen"
-    if not system.desktop_available():  # a locked PC: same path, a drawn image
+    if not system.desktop_available():
         system.grab = lambda box: Image.new("RGB", (box[2] - box[0], box[3] - box[1]), "#2b4c7e")
         system.desktop_available, source = (lambda: True), "drawn image (secure desktop)"
     capturer = Capturer(system, Blocklist)
@@ -285,64 +280,59 @@ def _screen_assist() -> str:
 
     threading.Thread(target=grab, name="assist-capture", daemon=True).start()
     shot = shot_future.result(30)
+    calls: list[list[str]] = []
+    seen_size: list[tuple[int, int]] = []
+
+    def stub_runner(cmd, **_kwargs):
+        calls.append(cmd)
+        if len(calls) == 1:
+            return subprocess.CompletedProcess(cmd, 1, "", "503 high demand")
+        add_idx = cmd.index("--add-dir")
+        img_files = list(Path(cmd[add_idx + 1]).glob("*.jpg"))
+        if len(img_files) != 1:
+            raise RuntimeError(f"{len(img_files)} images passed via --add-dir")
+        with Image.open(img_files[0]) as img:
+            seen_size.append(img.size)
+        payload = json.dumps({"status": "SUCCESS", "response": "A self-check answer.",
+                              "usage": {"input_tokens": 10, "output_tokens": 5}})
+        return subprocess.CompletedProcess(cmd, 0, payload, "")
+
     notes: list[str] = []
-    with GeminiLoopback("A self-check answer.", pcm=b"\x10\x00" * 2400) as stub:
-        stub.busy["gemini-self-check"] = 1
-        model = GeminiAssistModel(lambda: "self-check-key", lambda: "gemini-self-check",
-                                  lambda: "gemini-self-check-tts", make_client=stub.client)
-        engine = AssistEngine(model, capturer, lambda: "English (UK)")
-        answer: Future = Future()
+    model = AgyAssistModel(lambda: "gemini-self-check", runner=stub_runner,
+                           tts=lambda _t, _v: (b"\x10\x00" * 2400, 24000))
+    engine = AssistEngine(model, capturer, lambda: "English (UK)")
+    answer: Future = Future()
 
-        def ask() -> None:
-            try:
-                exchange = engine.ask("What is on the screen?", shot=shot,
-                                      on_busy=notes.append)
-                answer.set_result((exchange, model.speak(exchange.answer, "Kore")))
-            except Exception as exc:
-                answer.set_exception(exc)
+    def ask() -> None:
+        try:
+            exchange = engine.ask("What is on the screen?", shot=shot, on_busy=notes.append)
+            answer.set_result((exchange, model.speak(exchange.answer, "System default")))
+        except Exception as exc:
+            answer.set_exception(exc)
 
-        threading.Thread(target=ask, name="screen-assist", daemon=True).start()
-        exchange, speech = answer.result(60)
-        sent = stub.requests[0]["body"]
-        asked = stub.models_asked()
+    threading.Thread(target=ask, name="screen-assist", daemon=True).start()
+    exchange, speech = answer.result(60)
     if exchange.answer != "A self-check answer.":
         raise RuntimeError(f"unexpected answer {exchange.answer!r}")
-    if asked[:2] != ["gemini-self-check"] * 2 or len(notes) != 1:
-        raise RuntimeError(f"the busy answer wasn't retried ({asked}, {notes})")
-    def field(item: dict, name: str, camel: str):  # the SDK writes either spelling
-        return item.get(camel, item.get(name))
-
-    inline = [field(part, "inline_data", "inlineData") or {} for content in sent["contents"]
-              for part in content["parts"]]
-    images = [data for data in inline if field(data, "mime_type", "mimeType") == "image/jpeg"]
-    if len(images) != 1:
-        raise RuntimeError(f"{len(images)} images in the request")
-    import base64
-
-    data = images[0]["data"]  # URL-safe base64, as the SDK sends it
-    with Image.open(io.BytesIO(base64.urlsafe_b64decode(data + "=" * (-len(data) % 4)))) as img:
-        size = img.size
+    if len(calls) != 2 or len(notes) != 1:
+        raise RuntimeError(f"the busy answer wasn't retried ({len(calls)}, {notes})")
+    size = seen_size[0]
     if max(size) > MAX_EDGE:
         raise RuntimeError(f"image {size} not downscaled")
-    config = field(sent, "generation_config", "generationConfig") or {}
-    if field(config, "media_resolution", "mediaResolution") != "MEDIA_RESOLUTION_MEDIUM":
-        raise RuntimeError(f"generation config {config}")
     if len(speech.pcm) != 4800 or speech.rate != 24000:
         raise RuntimeError(f"speech {len(speech.pcm)} bytes at {speech.rate} Hz")
     what = source if source != "screen" else (
         "the whole screen" if shot.target == "screen" else "a window")
-    return (f"{what} → JPEG {size[0]}x{size[1]} ({len(shot.jpeg) // 1024} KB) → google-genai "
-            "via loopback, a 503 retried → answer and speech ok")
+    return (f"{what} → JPEG {size[0]}x{size[1]} ({len(shot.jpeg) // 1024} KB) → agy stub "
+            "(--add-dir), busy retried → answer and TTS hook ok")
 
 
-@check("gemini_config")
-def _gemini() -> str:
-    import ssl
+@check("agy_config")
+def _agy_config() -> str:
     from datetime import datetime
 
-    import certifi
-
-    from wisp.live.config import build_live_config, system_instruction
+    from wisp.ai import agy
+    from wisp.live.config import agy_system_prompt
     from wisp.settings import Settings
     from wisp.tools.registry import ToolRegistry
 
@@ -353,6 +343,7 @@ def _gemini() -> str:
         core,
         discreet,
         files,
+        lantern,
         memory,
         raw_input,
         schedule,
@@ -367,15 +358,16 @@ def _gemini() -> str:
     )
 
     for module in (core, apps, windows, web, screen, ui, files, share, todos, calendar, memory,
-                   system, terminal, raw_input, discreet):
+                   system, terminal, raw_input, discreet, lantern):
         registry.register_all(module.tools())
     registry.register_all(schedule.tools(registry))
     settings = Settings()
-    instruction = system_instruction(settings, [], datetime.now())
-    config = build_live_config(settings, registry.declarations(settings), instruction, None)
-    ssl.create_default_context(cafile=certifi.where())
-    count = len(config.tools[0].function_declarations)
-    return f"{count} tool declarations; CA bundle {Path(certifi.where()).name}"
+    decls = registry.declarations(settings)
+    prompt = agy_system_prompt(settings, decls, [], datetime.now())
+    if not prompt or len(decls) < 10:
+        raise RuntimeError("agy prompt or tool declarations missing")
+    found = agy.find_agy()
+    return f"{len(decls)} tool declarations; agy={'found' if found else 'not found'}"
 
 
 def run(report: Path | None = None) -> int:

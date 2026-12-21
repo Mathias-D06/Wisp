@@ -88,18 +88,19 @@ def test_personality_reaches_instruction():
 
 
 def test_voice_and_skills_reach_live_config():
-    from wisp.live.config import build_live_config
+    from datetime import datetime
+
+    from wisp.live.config import agy_system_prompt
     from wisp.settings import Settings
     from wisp.tools.builtin import memory as memory_tools
 
     settings = Settings()
-    settings.loadout.voice = "Puck"
+    settings.loadout.voice = "System default"
     registry = ToolRegistry()
     registry.register_all(memory_tools.tools())
-    config = build_live_config(settings, registry.declarations(settings), "x", None)
-    assert config.speech_config.voice_config.prebuilt_voice_config.voice_name == "Puck"
-    assert {f.name for f in config.tools[0].function_declarations} == {
-        "remember", "recall", "forget"}
+    prompt = agy_system_prompt(settings, registry.declarations(settings), [], datetime.now())
+    for tool_name in ("remember", "recall", "forget"):
+        assert f"- {tool_name}(" in prompt
     settings.loadout.skills.remove("memory")
     assert registry.declarations(settings) == []
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+from wisp.ui import motion, theme
 from wisp.ui.theme import ISLAND, SpringTokens
 
 SETTLE_DISTANCE = 0.25  # px
@@ -106,12 +107,16 @@ class SpringSet:
             if target == spring.target and not spring.settled:
                 continue  # already heading there
             delta = target - spring.value
+            t = theme.current_tokens()  # each style has its own springs (D-063)
+            allow_overshoot = motion.preset() != "subtle"
             if abs(delta) < ISLAND.small_px:
-                spring.retarget(target, ISLAND.small, overshoot=delta > 0)
+                spring.retarget(target, motion.spring_tokens(t.small),
+                                overshoot=allow_overshoot and delta > 0)
             elif delta > 0:
-                spring.retarget(target, ISLAND.expand, overshoot=True)
+                spring.retarget(target, motion.spring_tokens(t.expand),
+                                overshoot=allow_overshoot)
             else:
-                spring.retarget(target, ISLAND.collapse, overshoot=False)
+                spring.retarget(target, motion.spring_tokens(t.collapse), overshoot=False)
 
     def step(self, dt: float) -> None:
         for spring in self.springs.values():

@@ -86,7 +86,7 @@ class AssistTab(QWidget):
         self.thumb = QLabel()
         self.thumb.setFixedSize(THUMB)
         self.thumb.setObjectName("Thumb")
-        self.thumb.setToolTip("Exactly what was sent to Gemini")
+        self.thumb.setToolTip("Exactly what was passed to Antigravity CLI")
         self.thumb.setScaledContents(False)
         self.thumb.setAlignment(Qt.AlignmentFlag.AlignCenter)
         header.addWidget(self.thumb)
@@ -254,7 +254,7 @@ class AssistTab(QWidget):
             check = watcher.check
             self.watch_button.setText(f"Watching · {watcher.comments} said")
             self.watch_button.setToolTip(
-                f"Watch mode is on: {check.checks} looks, {check.analysed} sent to Gemini "
+                f"Watch mode is on: {check.checks} looks, {check.analysed} analysed by agy "
                 f"(the rest hadn't changed). Click to stop.")
         else:
             self.watch_button.setText("Watch")

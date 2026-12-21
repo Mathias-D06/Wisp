@@ -85,8 +85,9 @@ class DiscreetCard(QWidget):
     def configure(self, text_px: int, opacity: float, seconds: int) -> None:
         self.seconds = seconds
         background = theme.rgba(theme.DISCREET_CARD, opacity)
+        radius = theme.current_tokens().radius_panel
         self.setStyleSheet(
-            f"#DiscreetCard {{ background: {background}; border-radius: {theme.RADIUS_PANEL}px; }}"
+            f"#DiscreetCard {{ background: {background}; border-radius: {radius}px; }}"
             f" #DiscreetText {{ color: {theme.DISCREET_CARD_TEXT}; font-size: {text_px}px; "
             f"background: transparent; }}"
             f" QScrollArea, QScrollArea > QWidget > QWidget {{ background: transparent; }}"
@@ -113,7 +114,7 @@ class DiscreetCard(QWidget):
         self.setWindowOpacity(1.0)
         self.show()
         if appearing:
-            motion.window_fade(self, show=True)
+            motion.window_slide_fade(self, show=True, offset_y=-8)
         self._fade.stop()
         if final and not self._hovered:
             self._fade.start(self.seconds * 1000)
@@ -135,7 +136,7 @@ class DiscreetCard(QWidget):
     def _fade_out(self) -> None:
         if self._hovered:
             return
-        motion.window_fade(self, show=False, finished=self.dismiss)
+        motion.window_slide_fade(self, show=False, offset_y=-8, finished=self.dismiss)
 
     def _open(self) -> None:
         self.open_requested.emit()

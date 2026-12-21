@@ -81,7 +81,7 @@ def _orb(painter: QPainter, center: QPointF, size: float, color: QColor, look: L
     glow, scale = orb_look(state, look.now, level, look.moving)
     painter.save()
     painter.translate(center.x() - size / 2, center.y() - size / 2)
-    paint_orb(painter, size, color, glow, scale)
+    paint_orb(painter, size, color, glow, scale, state, look.now, level if look.moving else 0.0)
     painter.restore()
 
 
@@ -108,7 +108,7 @@ def _art(painter: QPainter, rect: QRectF, art: QPixmap | None, look: Look, round
     radius = rect.width() / 2 if round_ else rect.width() * 0.22
     if art is None or art.isNull():
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(look.palette.surface2))
+        painter.setBrush(theme.qcolor(look.palette.surface2))
         painter.drawRoundedRect(rect, radius, radius)
         _icon(painter, rect.adjusted(rect.width() * 0.22, rect.height() * 0.22,
                                      -rect.width() * 0.22, -rect.height() * 0.22),

@@ -14,7 +14,7 @@ import pytest
 
 from tests.fakes import SPEECH_CHUNK, FakeLiveServer, speak, until
 from wisp.audio.debug_wav import DebugAudioRecorder, debug_dir, prune, save_pcm
-from wisp.live.config import build_live_config, language_rule, system_instruction
+from wisp.live.config import agy_system_prompt, language_rule, system_instruction
 from wisp.live.session import LiveCallbacks, LiveSessionManager
 from wisp.settings import Settings, language_code, validate
 
@@ -75,12 +75,9 @@ def test_default_language_is_english_uk_with_a_firm_rule():
 
 def test_transcription_gets_a_language_hint():
     settings = Settings()
-    config = build_live_config(settings, [], "x", None)
-    assert config.input_audio_transcription.language_codes == ["en-GB"]
-    assert config.output_audio_transcription.language_codes == ["en-GB"]
-    settings.ai.language = "Klingon"  # free text: rule only, no code
-    assert build_live_config(settings, [], "x", None).input_audio_transcription.language_codes \
-        is None
+    prompt = agy_system_prompt(settings, [], [], datetime(2026, 10, 13, 9, 0))
+    assert "English (UK)" in prompt
+    assert language_code("English (UK)") == "en-GB"
     settings.ai.language = "  "
     assert any("Language" in p for p in validate(settings))
 

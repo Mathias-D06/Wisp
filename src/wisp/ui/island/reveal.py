@@ -14,14 +14,24 @@ from wisp.ui.theme import ISLAND, IslandTokens
 
 
 def hot_zone(screen: QRect, tokens: IslandTokens = ISLAND, centre_x: int | None = None,
-             shape_width: int | None = None) -> QRect:
-    """The idle pill's width plus ``reveal_margin`` on each side, and the top ``reveal_height``
-    px of ``screen`` (its full geometry: the zone is the very edge, even over a top taskbar).
-    Discreet mode passes its line's or dot's width and where it sits (``centre_x``, D-053)."""
+             shape_width: int | None = None, position: str = "top-centre") -> QRect:
+    """The idle pill's width plus ``reveal_margin`` on each side, at the edge where the island
+    sits (top edge for top positions, bottom edge for ``bottom-centre``). Discreet mode passes
+    its line's or dot's width and where it sits (``centre_x``, D-053)."""
     width = (shape_width or tokens.idle[0]) + 2 * tokens.reveal_margin
-    middle = screen.x() + screen.width() // 2 if centre_x is None else centre_x
+    if centre_x is None:
+        if position == "top-left":
+            middle = screen.x() + width // 2
+        elif position == "top-right":
+            middle = screen.x() + screen.width() - width // 2
+        else:
+            middle = screen.x() + screen.width() // 2
+    else:
+        middle = centre_x
     left = max(screen.x(), min(middle - width // 2, screen.x() + screen.width() - width))
-    return QRect(left, screen.y(), width, tokens.reveal_height)
+    y = (screen.y() + screen.height() - tokens.reveal_height
+         if position == "bottom-centre" else screen.y())
+    return QRect(left, y, width, tokens.reveal_height)
 
 
 def in_zone(point: QPoint, zone: QRect) -> bool:

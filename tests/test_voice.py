@@ -158,9 +158,9 @@ def test_no_key_prompts_to_add_key(qtbot, tmp_path):
     voice.ptt_press()
     voice.send_text("hello")
     assert "begin_turn" not in names(live) and "send_text" not in names(live)
-    assert messages and all("API key" in m for m in messages)
+    assert messages and all("Antigravity CLI" in m for m in messages)
     voice._on_state(LiveState.NO_KEY.value, "Add your Gemini API key")
-    assert voice.compute_visual() == ("offline", 0.0, "Add your API key")
+    assert voice.compute_visual() == ("offline", 0.0, "Install agy CLI")
 
 
 def test_mic_error_is_reported(qtbot, tmp_path):

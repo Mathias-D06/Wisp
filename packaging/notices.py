@@ -15,6 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "build" / "THIRD_PARTY_NOTICES.txt"
 ICONS = ROOT / "src" / "wisp" / "assets" / "icons"
+FONTS = ROOT / "src" / "wisp" / "assets" / "fonts"
 
 HEADER = """Wisp — third-party software
 ================================
@@ -93,7 +94,21 @@ def assets() -> str:
     return ("Bundled assets\n--------------\n\n"
             f"Lucide icons {version} (wisp/assets/icons/*.svg), https://lucide.dev\n"
             "  Licence: ISC; the icons derived from Feather are also MIT (both texts below)\n\n"
-            + licence_text + "\n")
+            + licence_text + "\n" + fonts())
+
+
+def fonts() -> str:
+    """The bundled fonts (D-063): each is under the SIL Open Font License, whose text must be
+    distributed with it (OFL-<family>.txt beside each file, copied here too)."""
+    parts = []
+    for text in sorted(FONTS.glob("OFL-*.txt")):
+        family = text.stem.removeprefix("OFL-")
+        files = ", ".join(p.name for p in sorted(FONTS.glob("*.ttf"))
+                          if p.name.lower().startswith(family.lower()))
+        parts.append(f"\nFont {files} (wisp/assets/fonts), https://fonts.google.com\n"
+                     "  Licence: SIL Open Font License 1.1 (text below)\n\n"
+                     + text.read_text(encoding="utf-8").strip() + "\n")
+    return "".join(parts)
 
 
 def main() -> None:

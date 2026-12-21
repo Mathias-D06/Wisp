@@ -126,16 +126,45 @@ def test_native_styles_and_the_foreground_is_never_taken(island):
     assert win.foreground_hwnd() == before
 
 
-def test_canvas_is_fixed_size_at_the_top_centre(island):
+def test_canvas_is_fixed_size_at_the_top_right_default(island):
     show(island)
+    assert island.position == "top-right"
     assert (island.width(), island.height()) == geometry.canvas_size()
     screen = QGuiApplication.primaryScreen()
-    assert abs(island.geometry().center().x() - screen.geometry().center().x()) <= 1
-    assert island.y() == screen.availableGeometry().y()
+    work = screen.availableGeometry()
+    # The visible pill's right edge sits near the right edge of the work area (clears Dynamic Edge)
+    right_on_screen = island.x() + island._main.right()
+    assert abs(right_on_screen - (work.x() + work.width() - island.EDGE_MARGIN)) <= 2
+    assert island.y() == work.y()
     motion.force(True)
     island.expand()
     sizes = {island.size().toTuple() for _ in run(island, 0.5)}
     assert sizes == {geometry.canvas_size()}  # the native window never resizes
+
+
+def test_island_all_positions_and_hot_zones(island):
+    from wisp.ui.island import reveal
+
+    show(island)
+    work = QGuiApplication.primaryScreen().availableGeometry()
+    full = QGuiApplication.primaryScreen().geometry()
+    for pos in ("top-right", "top-left", "bottom-centre", "top-centre-offset", "top-centre"):
+        island.configure("primary", True, 6, True, position=pos, top_offset=60)
+        island._main, island._circle = island._rects()
+        if pos == "top-right":
+            right_edge = island.x() + island._main.right()
+            assert abs(right_edge - (work.x() + work.width() - island.EDGE_MARGIN)) <= 2
+        elif pos == "top-left":
+            assert abs((island.x() + island._main.left()) - (work.x() + island.EDGE_MARGIN)) <= 2
+        elif pos == "bottom-centre":
+            assert island.y() + island.height() == work.y() + work.height()
+            zone = reveal.hot_zone(full, position=pos)
+            assert zone.bottom() == full.bottom()
+        elif pos == "top-centre-offset":
+            assert island.y() == work.y() + 60
+        else:
+            assert abs(island.geometry().center().x() - full.center().x()) <= 1
+    island.configure("primary", True, 6, True, position="top-right")
 
 
 # ----- motion ------------------------------------------------------------------------------------
@@ -253,7 +282,7 @@ def test_clicks_beside_the_shape_reach_the_app_underneath(island, qtbot):
             win.class_name(cover.hwnd) == "LockScreenBackstopFrame" or cover.process == "LockApp"):
         pytest.skip("the lock screen covers the desktop (it sits above every topmost window)")
     assert owner(main.center()) == hwnd
-    beside = QPointF(main.right() + 20, main.center().y())
+    beside = QPointF(main.left() - 20, main.center().y())
     below = QPointF(main.center().x(), main.bottom() + 60)
     assert owner(beside) != hwnd and owner(below) != hwnd
     island.expand()
@@ -349,7 +378,12 @@ def test_right_click_menu(island, qtbot):
     menu = island.context_menu()
     labels = [a.text() for a in menu.actions() if not a.isSeparator()]
     assert labels == ["Settings…", "Mute microphone", "Open in window", "Discreet mode",
-                      "Quit Wisp"]
+                      "Position", "Quit Wisp"]
+    pos_menu = next(a.menu() for a in menu.actions() if a.text() == "Position")
+    left_action = next(a for a in pos_menu.actions() if a.text() == "Top left")
+    with qtbot.waitSignal(island.position_changed) as changed:
+        left_action.trigger()
+    assert changed.args == ["top-left"]
     with qtbot.waitSignal(island.quit_requested):
         menu.actions()[-1].trigger()
     menu.actions()[1].trigger()
@@ -553,13 +587,13 @@ def test_resting_in_the_top_centre_zone_reveals_it(island, monkeypatch):
     island.machine.update()
     assert not island.isVisible() and island._reveal.isActive()
     screen = QGuiApplication.primaryScreen().geometry()
-    at = {"pos": QPoint(screen.center().x() + 200, screen.top())}  # on the edge, off-centre
+    at = {"pos": QPoint(screen.center().x(), screen.top())}  # centre notch zone doesn't trigger
     monkeypatch.setattr(module, "QCursor", SimpleNamespace(pos=lambda: at["pos"]))
     for _ in range(10):
         island.fake.now += 0.033
         island._poll_reveal()
-    assert not island.isVisible()  # browser tabs beside the zone don't count
-    at["pos"] = QPoint(screen.center().x(), screen.top() + 1)
+    assert not island.isVisible()
+    at["pos"] = QPoint(island.x() + round(island._main.center().x()), screen.top() + 1)
     island._poll_reveal()
     island.fake.now += 0.1
     island._poll_reveal()

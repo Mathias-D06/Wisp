@@ -83,7 +83,8 @@ class TranscriptView(QScrollArea):
         row = MessageRow(role, self._content)
         row.set_text(text, final)
         self._rows.insertWidget(self._rows.count() - 1, row)
-        motion.fade_in(row)
+        motion.slide_fade_in(row, offset_y=8, duration=motion.NORMAL_MS,
+                             category="lists_charts")
         if follow:
             self._follow()
         return row
@@ -110,5 +111,5 @@ class TranscriptView(QScrollArea):
 
     def _follow(self) -> None:
         # The view is the context: if it is deleted first, Qt drops the call.
-        QTimer.singleShot(0, self, lambda: self.verticalScrollBar().setValue(
-            self.verticalScrollBar().maximum()))
+        QTimer.singleShot(0, self, lambda: motion.smooth_scroll(
+            self, self.verticalScrollBar().maximum(), motion.FAST_MS))

@@ -1602,3 +1602,175 @@ Decisions:
 * Tests use a temporary fake vault (`tests/test_lantern.py`); junctions are made with
   `cmd /c mklink /J`. One opt-in test runs Lantern's own `tools/lint_wiki.py` on a copy of
   `$LANTERN_REPO/app/fixtures/vault` when `LANTERN_REPO` is set, so CI needs no Lantern checkout.
+
+## D-063 Switchable styles: a token system, five showcase themes, test mode (2026-12-20)
+Request (`wisp-ui-redesign-prompt.md`, the owner's brief): redesign the UI as a showcase of five
+switchable styles (Glassmorphism, Neumorphism, Bauhaus, Material 3 Expressive, Aurora) to compare
+in the running app before one is polished. Every style keeps the layout, controls and shortcuts,
+meets WCAG AA, shows focus, and honours Reduce motion and a new Reduce transparency. Before
+screenshots: `docs/ui-redesign/before/`.
+
+Decisions:
+* **A style is a token set** (`theme.Tokens`, built by `wisp.ui.themes.<style>.build(dark,
+  accent, reduce_transparency)`): the app and island palettes, fonts and weights, a size map for
+  the shared type steps, radii, border and focus widths, painted shadows, a backdrop, the
+  island's fill, border and springs, and the orb. Spacing, the type steps used to size widgets
+  and the island's geometry are shared, so the layout and hit-testing never change.
+* **Classic is the sixth option and the default**: the look before, rebuilt on the tokens (its
+  renders match `before/` pixel for pixel apart from made-up data). An unknown saved style (a
+  rolled-back build) loads as Classic, so saving never fails on it.
+* **QSS is built once per (palette, tokens)** (`lru_cache`) and set once on the app and once on
+  the island panel. The switch time is logged ("Style … applied in N ms").
+* **What QSS can't draw** (`ui/themes/surface.py`, one application event filter installed only
+  while a style needs it): window backdrops, painted before a framed window paints, and the
+  shadows of buttons, group boxes and cards, painted by their parent between its background and
+  its children, from nine-slice tiles cached per (radius, blur, colour). Not
+  `QGraphicsDropShadowEffect`: one shadow per widget, and it re-renders the subtree.
+* **Backdrops are painted, not DWM Acrylic**: they show the same on Windows 10, in off-screen
+  renders and in UI-test screenshots, and Acrylic behind a grey desktop shows little colour.
+  Mica stays for Classic. A style may colour the title bar (`DWMWA_CAPTION_COLOR` 35 and
+  `DWMWA_TEXT_COLOR` 36, build 22000+; Windows 10 keeps its own).
+* **Fonts are bundled** (OFL, Google Fonts, `wisp/assets/fonts` with each licence; added to
+  THIRD_PARTY_NOTICES), registered for the process only: Manrope, Nunito, Jost, Roboto Flex,
+  Sora. Their variable weights render under Qt 6.12's DirectWrite engine (checked 400–800).
+* **The switcher**: Settings → Loadout → Appearance → Style and Mode, Reduce motion, Reduce
+  transparency. Picking previews at once; OK or Apply saves; Cancel puts the saved look back.
+  `--theme <style>` and `--mode dark|light|system` override for one run and are never saved.
+* **Focus everywhere**: icon buttons, the island's tabs, chips and flat buttons, primary buttons
+  (their focus border used to lose to `border: none`) and check boxes now show a focus ring.
+* **Accessible names**: `widgets.name_controls` names each unnamed control from its form label,
+  placeholder or tooltip; a test fails on any control without a name.
+* **No hard-coded colours**: the test also catches `QColor(<number>…)` and `Qt.GlobalColor.*`
+  outside the token files; the island's black fill, the Circle scrim, the tray badge ring, the
+  screenshot privacy mask and the action log's red became tokens.
+* **`--test-mode`** (`wisp/testmode`): a throwaway data folder (`%TEMP%\wisp-test-mode`,
+  `--fresh` wipes it) with its own mutex and made-up data; no keyboard hook, microphone, Gemini
+  client, media watcher or clipboard monitor; routines don't run; the start-with-Windows value
+  is never touched; opening files, links and apps, system controls (volume, brightness, radios,
+  Night light, dark mode, wallpaper) and power actions are blocked and logged. A "Wisp test
+  controls" window sets each voice state (with a fake level), the style and its switches, and
+  opens each window. The fixtures moved from `spikes/` into the package and are added once per
+  folder (the old renderer added them twice).
+* **Five showcase styles** (`wisp/ui/themes/{glass,neumorphism,bauhaus,material,aurora}.py`,
+  shared helpers in `_helpers.py`):
+  * **Glassmorphism** (`glass`, Manrope): frosted translucent panes over a painted ambient mesh
+    (`backdrop="glass"`), specular top-edge rim highlights, crystal-lens orb; collapses to solid
+    tinted panes with `reduce_transparency`.
+  * **Neumorphism** (`neumorphism`, Nunito): extruded monochrome clay/graphite surfaces with
+    paired dual shadows (light top-left + dark bottom-right), debossed input borders, clay
+    island following light/dark mode, and a dual-lit tactile dome orb.
+  * **Bauhaus** (`bauhaus`, Jost, `FIXED_ACCENT`, `heading_caps=True`): 0 px corners, 2 px ink
+    borders, zero-blur offset block shadows, canonical Vermilion/Cobalt/Cadmium primary triad,
+    minimal geometric corner backdrop, snappy springs, and a Kandinsky geometric orb.
+  * **Material 3 Expressive** (`material`, Roboto Flex): dynamic tonal surface ladder tinted
+    from the accent seed, pill buttons (`radius_button=14`), generous rounded cards, lively
+    overshoot springs (`k=420, ζ=0.72`), and a morphing scalloped-flower orb.
+  * **Aurora** (`aurora`, Sora, `DARK_ONLY`): midnight obsidian with sweeping emerald/cyan/violet
+    aurora-curtain backdrop, bioluminescent accent glow shadows, smoked-obsidian translucent
+    panels (solid with `reduce_transparency`), and a spectral plasma orb.
+* **Bugs caught by visual inspection and multi-style runs**:
+  * `QSlider:focus::handle:horizontal` in `theme.py` caused Qt 6.12 to expand
+    `QSlider::sub-page:horizontal` from 4 px to 24 px; fixed to `QSlider::handle:horizontal:focus`.
+  * `SurfaceLayer` painted `QGroupBox` shadows over the 22 px top title margin; now inset by 22 px.
+  * Round accent swatches in `LoadoutPage` opted out of painted shadows (`depth="none"`).
+  * `KeyPrompt`, `Tab` and `Flat` buttons clamp `border-radius` to ≤ 12 px so Qt QSS never snaps
+    radii exceeding half a widget's height back to 0 px.
+  * `ToggleSwitch`, `CalendarTab`, `content.py` and `Hud` switched from `QColor(p.surface2)` to
+    `theme.qcolor(p.surface2)` so `rgba(...)` surface tokens render cleanly.
+  * `spikes/theme_perf.py` unlinks stale `wisp.log` before launching and terminates the whole
+    `pythonw` process tree (launcher + child) between styles.
+
+## D-064 — Antigravity CLI backend (`agy`), dictation model dropdown, Dynamic Edge positioning, and smooth animations (2026-12-20)
+* **No API-key dependency (`wisp/ai/agy.py`)**: All AI features (voice/chat turns via
+  `AgySessionManager`, dictation via `wisp/ai/dictation.py`, Screen Assist and Watch mode via
+  `AgyAssistModel`) run through the user's installed, signed-in Antigravity CLI (`agy -p` with
+  `--output-format json`, `--disable-slash-commands`, sandboxed with agy's own tools denied (D-065),
+  `--add-dir` for per-call temporary JPEG/WAV attachments, and `--json-schema` for structured
+  output). `google-genai` was removed from `pyproject.toml` dependencies and
+  `packaging/wisp.spec` (optional Google Calendar OAuth in Settings → Accounts is unaffected).
+  Temporary media directories are cleaned up immediately after each call.
+* **Local speech output (Windows SAPI TTS)**: `agy.synthesize_speech()` renders spoken replies
+  and Screen Assist "Speak it" audio locally via `win32com.client` `SAPI.SpVoice` +
+  `SAPI.SpFileStream` (22.05 kHz 16-bit mono PCM) with zero cloud API calls.
+  Settings → Loadout lists `"System default"` and installed SAPI voices alongside legacy names
+  so existing settings files still load cleanly.
+* **Model dropdowns including Dictation**: Settings → General replaces the Gemini API key box
+  with an "Antigravity CLI (agy)" status & "Check CLI & refresh models" panel, and provides
+  editable `QComboBox` dropdowns populated from `agy.DEFAULT_MODELS` (dynamically refreshed via
+  `agy models`) for Voice / chat model (`live_model`), Dictation model (`dictation_model`),
+  Screen Assist model (`text_model`), and Fallback model (`fallback_text_model`). Legacy
+  `gemini-2.*` / `gemini-3.*` model names migrate automatically on load in `Settings.from_dict()`.
+* **Dynamic Edge-aware Island positioning**: The top-centre of the screen is occupied by Dynamic
+  Edge, so the Island now supports 5 positions (`top-right` default, `top-left`,
+  `bottom-centre`, `top-centre-offset` with configurable `island_top_offset` 0–240 px, and
+  `top-centre`), configurable in Settings → General and from the Island's right-click Position
+  submenu. `geometry.shape_rects()` anchors the pill and expanded panel to the matching edge so
+  expansion grows cleanly inward/upward; `reveal.hot_zone()` tracks the active edge; Discreet mode
+  keeps its existing corner-centre contract; `ConfirmCard` aligns top-right to clear the notch.
+* **Smooth modern animations (100% Reduce-motion compliant, zero idle CPU)**:
+  * `wisp/ui/motion.py`: added `EASING_SMOOTH` (`OutQuint`), `EASING_SPRING` (`OutBack`),
+    `EASING_IN` (`InCubic`), `slide_fade_in`, `window_slide_fade`, and `smooth_scroll`.
+  * `ui/island/panel.py`: `_AnimatedTabBar` slides a rounded pill behind the active tab; tab
+    content glides directionally (`±14 px`).
+  * `ui/island/island.py`: added `hover_t` spring for smooth rim-sheen hover boost and an 8 px
+    upward glide on staggered panel snapshot rows.
+  * `ui/island/common.py`: `BarChart` bars animate upward with a subtle wave stagger on data load.
+  * `ui/widgets.py`: `ToggleSwitch` uses `OutBack` spring easing with hover border highlight;
+    `IconButton` fades a hover pill backdrop.
+  * `transcript.py`, `console.py`, `settings/dialog.py`, `hud.py`, `confirm_card.py`, `bubble.py`,
+    and `discreet_card.py` use `slide_fade_in`, `window_slide_fade`, and `smooth_scroll`.
+* **Dedicated Settings → Appearance page & animation controls**:
+  * Added `wisp/ui/settings/appearance_page.py` as tab #2 right beside General, exposing Style,
+    Mode, Accent colour, Reduce transparency, Wallpaper, Animation style preset (`off`, `subtle`,
+    `normal`, `snappy`, `expressive`), Animation speed slider (50–200 %), Reduce motion (synced
+    with `off`), and per-category animation toggles (`animate_windows`, `animate_tabs`,
+    `animate_lists_charts`, `animate_island_springs`).
+  * Wired presets, speed scaling (`scale_duration`, `scale_offset`, `spring_tokens`), and
+    per-category checks through `wisp/ui/motion.py`, `ui/island/spring.py`, and UI callers.
+  * Live-synced `AppearancePage` and `LoadoutPage` via `WispApp.preview_look(loadout, source)`
+    and `sync_look(loadout)` so changing settings on either tab previews immediately, cancels
+    cleanly, and saves without either page overwriting the other.
+  * Legacy `reduce_motion: true` without `animation_preset` migrates to `animation_preset="off"`.
+* **Liquid Glass style (`wisp/ui/themes/liquid_glass.py`)**:
+  * Added a 7th style (`"liquid_glass"`, label `"Liquid Glass"`), redesigned to resemble **Apple's
+    iOS 26 / macOS Tahoe Liquid Glass**:
+    * Neutral crystalline optical glass (obsidian/graphite in dark mode, clear silver-white crystal
+      in light mode; zero navy/purple tint) over a soft Tahoe-inspired atmospheric backdrop with
+      curved frosted glass-lens discs.
+    * Real Windows 11 Acrylic desktop blur (`DWMSBT_TRANSIENTWINDOW = 3` in `winapi/dwm.py`,
+      `Tokens.acrylic` in `ui/theme.py`, applied in `ui/chrome.py` when `mica_wanted()` is true;
+      `ACRYLIC_VEILS` draws a whisper-thin glaze so the live blurred desktop shines through).
+    * Native `QPainter` optical glass overlays (`GLASS_OVERLAYS` and `ISLAND_GLASS` in
+      `ui/themes/surface.py`, called by `SurfaceLayer` and `Island.paint_island()`): convex upper
+      meniscus gloss, subtle bottom caustic bounce and prismatic inner hairline on compact cards
+      and the Island, and Apple's signature diagonal dual-corner specular refraction rim.
+    * `SurfaceLayer` clips out child rounded rects before painting shadows when `t.translucent` is
+      true, keeping drop shadows strictly outside translucent glass cards.
+    * Full capsule/squircle geometry (`radius_panel=22`, `radius_control=14`, `radius_button=14`,
+      `QPushButton#Chip` clamped to `min(r, 17)` in `ui/island/panel.py` so Qt QSS never snaps
+      corners to 0 px), mode-following floating glass Island, solid `reduce_transparency` fallback,
+      and a crystal-clear optical lens orb with 6 distinct voice states. Screenshots saved under
+      `docs/ui-redesign/liquid_glass/{dark,light}/`.
+
+## D-065 Review of the Neon hand-off: agy's own tools are denied, the test dependency kept (2026-12-21)
+Claude reviewed the `ui-redesign` work (D-063, D-064) from `.handoff/NEON-REPORT-20261220-183339.md`
+before the merge. Decisions:
+* **agy runs sandboxed, with its own commands, file writes and URL fetches denied**
+  (`wisp.ai.agy.agy_settings`, written to a per-call `--settings` file, plus `--sandbox` and
+  `--mode accept-edits`). D-064 ran every call with `--dangerously-skip-permissions`, which approves
+  every agy tool: text on the screen, in a file or on a web page that reached the model could run
+  a command on the PC without Wisp's safety policy or a confirmation card (Lantern's audit L1 says
+  the same of that flag). Probes on the owner's PC: under the old flags, and under
+  `proceed-in-sandbox` without deny rules, agy ran a PowerShell command that wrote into the home
+  folder, and in one voice turn it tried its own shell to change the volume. With the deny rules
+  the command and a file write are refused and audio attachments still work. `strict` refuses the
+  attachment reads too (its allow rules were ignored in every form tried), so it can't be used.
+  Reading files stays allowed: agy needs it for the attachments.
+* **`google-genai` stays as a test-only dependency** (`[dev]`): `tests/fakes.py` and the tests of
+  the old Gemini Live path import it, so a fresh `pip install -e ".[dev]"` (CI) would otherwise fail
+  to collect them. `packaging/wisp.spec` excludes it from the bundle. Removing the old path
+  (`live/connector.py`, `ai/loopback.py`, `LiveSessionManager`) and its tests is left for later.
+* README and user guide describe the Antigravity CLI instead of a Gemini API key.
+* `docs/ui-redesign/` PNGs recompressed losslessly (oxipng): 42 MB to 30 MB.
+* Known, not changed: a cancelled or barged-in turn's `agy` process runs on until it ends or times
+  out (its answer is dropped, and no tool runs from it); agy keeps its own history of every turn.

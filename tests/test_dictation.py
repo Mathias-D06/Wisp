@@ -210,7 +210,7 @@ def test_no_key_prompts(qtbot):
     rec = Recorder(key=False)
     controller, mic, hud, _ = make(rec)
     controller.start()
-    assert not mic.users and any("API key" in m for m in hud.messages)
+    assert not mic.users and any("Antigravity CLI" in m for m in hud.messages)
 
 
 @pytest.mark.qt

@@ -12,6 +12,7 @@ from PySide6.QtCore import QObject, Qt
 from PySide6.QtWidgets import QWidget
 
 from wisp.ui import theme
+from wisp.ui.themes.surface import BACKDROP_PROPERTY
 from wisp.winapi import dwm
 
 
@@ -36,14 +37,23 @@ def prepare(window: QWidget) -> None:
     if mica_wanted():
         window.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         window.setProperty("mica", True)
+    window.setProperty(BACKDROP_PROPERTY, True)  # a style's painted backdrop goes here (D-063)
     if window.findChild(QObject, "ChromeThemeHook") is None:
         _ThemeHook(window)
 
 
 def apply(window: QWidget, p: theme.Palette | None = None) -> None:
+    """Title bar, corners and backdrop for the current style. Mica only where the style has
+    it (Classic); a style with ``caption`` colours the title bar to its window colour."""
     p = p or theme.current()
+    t = theme.current_tokens()
     hwnd = int(window.winId())
-    mica = bool(window.property("mica"))
-    dwm.style_window(hwnd, dark=p.dark, backdrop=mica)
-    if mica:
+    use_backdrop = bool(window.property("mica")) and (t.mica or t.acrylic)
+    dwm.style_window(hwnd, dark=p.dark, backdrop=use_backdrop, acrylic=t.acrylic)
+    if window.property("mica"):
         dwm.extend_frame(hwnd)
+    if use_backdrop and t.acrylic:
+        dwm.set_caption(hwnd, None, None)
+    else:
+        caption = theme.solid(p.bg, p.bg) if t.caption else None
+        dwm.set_caption(hwnd, caption, theme.qcolor(p.text).name() if t.caption else None)

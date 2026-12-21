@@ -1,4 +1,4 @@
-"""Dev helper: a made-up Files & Share tab for screenshots and recordings (D-051).
+"""A made-up Files & Share tab for screenshots and recordings (D-051).
 
 Points the tab at a temporary folder of invented files (pictures drawn here), a few generic app
 names, and a stand-in phone link with a made-up private address. Nothing from this PC's own

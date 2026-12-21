@@ -315,8 +315,7 @@ class Recorder:
         """The Calendar tab with a made-up calendar: agenda, month view, a day picked."""
         from datetime import timedelta
 
-        import sample_calendar
-
+        from wisp.testmode import sample_calendar
         from wisp.ui.island.calendar_tab import CalendarTab
 
         sample_calendar.fill(self.wisp.calendar)
@@ -352,7 +351,7 @@ class Recorder:
         """The Files & Share tab with made-up files: a file dropped on the island lands on the
         shelf, Downloads, a search, then the phone link (QR code, a file from the phone to
         accept) and the island's "Phone link" countdown once collapsed."""
-        import sample_files
+        from wisp.testmode import sample_files
 
         island = self.island
         tab, phone, (_documents, downloads) = sample_files.install(

@@ -17,8 +17,8 @@ from typing import Any
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
+from wisp.ai.agy import NO_AGY_MESSAGE, describe_error
 from wisp.ai.dictation import word_count
-from wisp.ai.gemini import NO_KEY_MESSAGE, describe_error
 from wisp.audio.capture import MicError
 from wisp.audio.convert import has_speech
 
@@ -127,8 +127,8 @@ class DictationController(QObject):
         if self.recording:
             return
         if not self.deps.has_key():
-            self.hud.flash(NO_KEY_MESSAGE, 4000, "muted")
-            self.notify("Dictation needs an API key", NO_KEY_MESSAGE)
+            self.hud.flash(NO_AGY_MESSAGE, 4000, "muted")
+            self.notify("Dictation needs Antigravity CLI (agy)", NO_AGY_MESSAGE)
             return
         try:
             self.mic.acquire("dictation")

@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -19,6 +20,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from wisp.ui import theme
 from wisp.ui.settings.base import SettingsPage, hint
 
 SHOWN = 500
@@ -115,7 +117,7 @@ class ActionLogPage(SettingsPage):
             for column, value in enumerate(values):
                 item = QTableWidgetItem(value)
                 if column == 4 and not entry.ok:
-                    item.setForeground(Qt.GlobalColor.red)
+                    item.setForeground(QColor(theme.current().danger))
                 self.table.setItem(row, column, item)
         self.details.clear()
 

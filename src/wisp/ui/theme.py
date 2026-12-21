@@ -1,14 +1,21 @@
-"""Design tokens and the one stylesheet every Wisp window uses (Appearance slot; D-043).
+"""Design tokens and the one stylesheet every Wisp window uses (Appearance slot; D-043, D-063).
 
 Tokens: colours (a near-black, slightly cool base; two elevated surfaces; three text levels;
 one accent used sparingly), type (Segoe UI Variable → Segoe UI, scale 12/13/15/20 px, weights
 400/600), spacing (4/8 px grid), radii (8 px controls, 12 px panels), shadows and motion
 (``motion.py``). Text colours meet WCAG AA (4.5:1) on every surface, which a test checks.
+
+Styles (D-063): a :class:`Tokens` set per style and mode, built by ``wisp.ui.themes``. Classic is
+the look above; the others change colours, fonts, radii, borders, shadows, backdrops, the orb
+and the island's springs, never the layout grid. ``current_tokens()`` is the active set.
 """
 
 from __future__ import annotations
 
+import functools
+import re
 import winreg
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -36,17 +43,24 @@ REGULAR, SEMIBOLD = 400, 600  # Semibold only for titles (TITLE and up)
 LINE_HEIGHT = 1.45  # transcript and long text
 
 
-def families(size: int) -> list[str]:
+def families(size: int, t: Tokens | None = None) -> list[str]:
     """The Segoe UI Variable optical cut Windows' type ramp uses at this size: Small for captions,
-    Text for body, Display from 20 px. Segoe UI where Segoe UI Variable is missing (Windows 10)."""
+    Text for body, Display from 20 px. Segoe UI where Segoe UI Variable is missing (Windows 10).
+    A style with its own fonts (bundled, ``ui/fonts.py``) uses them instead."""
+    t = t or current_tokens()
+    if t.text_fonts:
+        return list(t.display_fonts if size >= TITLE and t.display_fonts else t.text_fonts)
     if size <= CAPTION:
         return FONT_SMALL
     return FONT_DISPLAY if size >= DISPLAY else FONT_TEXT
 
 
-def font_css(size: int) -> str:
-    family = ", ".join(f"'{f}'" for f in families(size))
-    return f"font-family: {family}; font-size: {size}px;"
+def font_css(size: int, t: Tokens | None = None) -> str:
+    """CSS for a font at one of the shared sizes (CAPTION…DISPLAY), in this style's family and
+    its size for that step."""
+    t = t or current_tokens()
+    family = ", ".join(f"'{f}'" for f in families(size, t))
+    return f"font-family: {family}; font-size: {t.px(size)}px;"
 
 # ----- spacing and shape ------------------------------------------------------------------------
 SPACE = {"xs": 4, "s": 8, "m": 12, "l": 16, "xl": 24}
@@ -147,6 +161,84 @@ class Palette:
     warning: str
     scrim: str
     shadow_alpha: int
+    focus: str = ""  # focus ring; "" = the accent
+    outline: str = ""  # control outlines at ≥ 3:1 (WCAG 1.4.11); "" = the hairline
+    on_danger: str = "#ffffff"  # text on a filled danger button
+
+
+@dataclass(frozen=True)
+class Shadow:
+    """One shadow of a painted surface: offset, blur (0 = a hard edge) and colour at alpha."""
+
+    dx: float
+    dy: float
+    blur: float
+    color: str
+    alpha: float = 1.0
+
+
+@dataclass(frozen=True)
+class Tokens:
+    """Everything a style decides (D-063). Layout (SPACE, the type steps used to size widgets,
+    the island's geometry) is shared by every style; ``px`` maps a shared type step to this
+    style's size."""
+
+    style: str
+    palette: Palette  # the app's windows
+    island: Palette  # the island and its panel
+    text_fonts: tuple[str, ...] = ()  # () = Segoe UI Variable's optical cuts
+    display_fonts: tuple[str, ...] = ()  # TITLE and up; () = text_fonts
+    body_weight: int = 400
+    title_weight: int = 600
+    heading_caps: bool = False  # QSS has no text-transform: applied as a font capitalization
+    sizes: tuple[tuple[int, int], ...] = ()  # (shared step, this style's px)
+    radius_control: int = 8
+    radius_panel: int = 12
+    radius_button: int = 0  # 0 = radius_control
+    border: int = 1
+    focus_width: int = 1
+    raised: tuple[Shadow, ...] = ()  # painted under cards, group boxes and buttons
+    pressed: tuple[Shadow, ...] = ()  # the same, while a button is down
+    glow: tuple[Shadow, ...] = ()  # painted under primary buttons
+    backdrop: str = "none"  # none | glass | aurora | bauhaus (painted behind each window)
+    backdrop_colors: tuple[str, ...] = ()
+    translucent: bool = False  # surfaces are see-through over the backdrop
+    mica: bool = False  # Windows 11 Mica behind framed windows (Classic)
+    acrylic: bool = False  # Windows 11 Acrylic behind framed windows (Liquid Glass)
+    expand: SpringTokens = ISLAND.expand
+    collapse: SpringTokens = ISLAND.collapse
+    small: SpringTokens = ISLAND.small
+    orb: str = "sphere"  # the orb painter (ui/themes/orbs.py)
+    island_fill: str = "#000000"
+    island_border: str = ""  # "" = only the soft top highlight
+    island_highlight: int = 28  # alpha of the 1 px top highlight
+    island_shadow: tuple[Shadow, ...] = ()  # () = the classic soft drop shadow
+    caption: bool = False  # colour the title bar to match (DWMWA_CAPTION_COLOR)
+    qss: Callable[[Palette, Tokens], str] | None = None  # extra rules QSS can do
+
+    def px(self, size: int) -> int:
+        return dict(self.sizes).get(size, size)
+
+    @property
+    def button_radius(self) -> int:
+        return self.radius_button or self.radius_control
+
+
+def qcolor(color: str) -> QColor:
+    """A QColor from a token: ``#rrggbb``, a name, or ``rgba(r, g, b, a)`` as QSS writes it."""
+    match = re.fullmatch(r"rgba\((\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\)", color.strip())
+    if match:
+        r, g, b, a = match.groups()
+        result = QColor(int(r), int(g), int(b))
+        result.setAlphaF(float(a))
+        return result
+    return QColor(color)
+
+
+def solid(color: str, behind: str) -> str:
+    """The colour the eye sees: a translucent token flattened over ``behind``."""
+    c = qcolor(color)
+    return composite(c.name(), c.alphaF(), behind) if c.alphaF() < 1 else c.name()
 
 
 def system_prefers_dark() -> bool:
@@ -183,6 +275,9 @@ DISCREET_GREY = "#9aa0a6"
 DISCREET_CARD = "#1e1f22"
 DISCREET_CARD_TEXT = "#c8cbd0"
 DISCREET_CARD_MUTED = "#a9adb4"
+BADGE_RING = "rgba(0, 0, 0, 0.78)"  # ring round the tray icon's Watch-mode dot (D-052)
+CIRCLE_SCRIM = "rgba(0, 0, 0, 0.27)"  # Circle to Ask dims the frozen screen this much
+PRIVACY_MASK = "#202020"  # fills blocked windows in a screenshot before it is sent (D-052)
 
 
 def composite(color: str, alpha: float, behind: str) -> str:
@@ -234,15 +329,19 @@ def palette(theme: str, accent: str) -> Palette:
 
 
 def ui_font(size: int = BODY, weight: int = REGULAR) -> QFont:
-    """A pixel-sized font for widgets and painters that set their own font."""
+    """A pixel-sized font for widgets and painters that set their own font, in the current
+    style's family, its size for this step and its body/title weight."""
+    t = current_tokens()
     font = QFont()
-    font.setFamilies(families(size))
-    font.setPixelSize(size)
-    font.setWeight(QFont.Weight(weight))
+    font.setFamilies(families(size, t))
+    font.setPixelSize(t.px(size))
+    font.setWeight(QFont.Weight(t.title_weight if weight >= SEMIBOLD else t.body_weight))
+    if t.heading_caps and (weight >= SEMIBOLD or size >= TITLE):
+        font.setCapitalization(QFont.Capitalization.AllUppercase)
     return font
 
 
-def app_font(size: int = BODY) -> QFont:
+def app_font(size: int = BODY, t: Tokens | None = None) -> QFont:
     """The application's default font, sized in points. A pixel-sized font reports a point size
     of -1, and Qt widgets that copy the default font's point size (QCalendarWidget, behind
     QDateTimeEdit's calendar popup) would pass that on: "QFont::setPointSize: Point size <= 0".
@@ -252,9 +351,10 @@ def app_font(size: int = BODY) -> QFont:
 
     screen = QGuiApplication.primaryScreen() if QGuiApplication.instance() else None
     dpi = screen.logicalDotsPerInchY() if screen is not None else 96.0
+    t = t or current_tokens()
     font = QFont()
-    font.setFamilies(families(size))
-    font.setPointSizeF(size * 72.0 / (dpi or 96.0))
+    font.setFamilies(families(size, t))
+    font.setPointSizeF(t.px(size) * 72.0 / (dpi or 96.0))
     return font
 
 
@@ -271,41 +371,58 @@ def icon_cache_dir() -> Path:
     return paths.data_dir() / "cache" / "icons"
 
 
-def stylesheet(p: Palette) -> str:
-    cache = icon_cache_dir()
+def stylesheet(p: Palette, t: Tokens | None = None) -> str:
+    """The app-wide stylesheet for palette ``p`` in style ``t`` (default: the current style).
+    Built once per (palette, style) and cached: a style switch sets it once (D-063)."""
+    return _stylesheet(p, t or current_tokens(), icon_cache_dir())
+
+
+@functools.lru_cache(maxsize=32)
+def _stylesheet(p: Palette, t: Tokens, cache: Path) -> str:
     check = _icon_url("check", p.accent_text, cache)
     down = _icon_url("chevron-down", p.secondary, cache)
     up = _icon_url("chevron-up", p.secondary, cache)
-    rc, rp = RADIUS_CONTROL, RADIUS_PANEL
-    return f"""
-    QWidget {{ color: {p.text}; {font_css(BODY)} }}
-    QDialog, QMainWindow, QWidget#Window {{ background: {p.bg}; }}
-    QDialog[mica="true"], QWidget#Window[mica="true"] {{ background: transparent; }}
-    QToolTip {{ background: {p.surface2}; color: {p.text}; border: 1px solid {p.hairline};
-        border-radius: 6px; padding: 4px 8px; }}
+    rc, rp, rb = t.radius_control, t.radius_panel, t.button_radius
+    b = t.border
+    line = p.outline or p.hairline  # control outlines
+    focus = p.focus or p.accent
+    fw = max(t.focus_width, b)
+    grow = fw - b  # the focus ring is wider than the border: padding gives the extra back
+    popup = solid(p.surface2, p.bg)  # menus, tooltips and combo lists are separate windows
+    window_bg = "transparent" if t.backdrop != "none" else p.bg
+    mica_bg = "transparent" if t.mica or t.acrylic or t.backdrop != "none" else p.bg
+    heading_weight = t.title_weight
+    sheet = f"""
+    QWidget {{ color: {p.text}; {font_css(BODY, t)} }}
+    QDialog, QMainWindow, QWidget#Window {{ background: {window_bg}; }}
+    QDialog[mica="true"], QWidget#Window[mica="true"] {{ background: {mica_bg}; }}
+    QToolTip {{ background: {popup}; color: {p.text}; border: {b}px solid {line};
+        border-radius: {min(rc, 6)}px; padding: 4px 8px; }}
 
-    QTabWidget::pane {{ border: 1px solid {p.hairline}; border-radius: {rp}px;
+    QTabWidget::pane {{ border: {b}px solid {p.hairline}; border-radius: {rp}px;
         background: {p.surface}; top: -1px; }}
     QTabBar {{ background: transparent; qproperty-drawBase: 0; }}
     QScrollArea {{ background: transparent; border: none; }}
     QScrollArea > QWidget > QWidget#SettingsPage {{ background: transparent; }}
     QScrollArea > QWidget > QWidget#ScrollList {{ background: transparent; }}
     QTabBar::tab {{ background: transparent; color: {p.secondary}; padding: 6px 12px;
-        margin: 0 2px 6px 0; border: none; border-radius: {rc}px; }}
+        margin: 0 2px 6px 0; border: none; border-radius: {rb}px; }}
     QTabBar::tab:hover {{ color: {p.text}; background: {p.hover}; }}
     QTabBar::tab:selected {{ color: {p.text}; background: {p.surface2}; }}
 
     QLineEdit, QPlainTextEdit, QTextEdit, QSpinBox, QComboBox, QTimeEdit, QDateTimeEdit {{
-        background: {p.surface2}; border: 1px solid {p.hairline}; border-radius: {rc}px;
+        background: {p.surface2}; border: {b}px solid {line}; border-radius: {rc}px;
         padding: 6px 10px; selection-background-color: {p.accent_fill};
         selection-color: {p.accent_text};
     }}
     QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus, QSpinBox:focus, QComboBox:focus,
-    QTimeEdit:focus, QDateTimeEdit:focus {{ border: 1px solid {p.accent}; }}
+    QTimeEdit:focus, QDateTimeEdit:focus {{ border: {fw}px solid {focus};
+        padding: {6 - grow}px {10 - grow}px; }}
     QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled {{ color: {p.muted}; }}
+    QLineEdit[invalid="true"] {{ border: {fw}px solid {p.danger}; }}
     QComboBox::drop-down {{ border: none; width: 26px; }}
     QComboBox::down-arrow {{ image: url({down}); width: 14px; height: 14px; }}
-    QComboBox QAbstractItemView {{ background: {p.surface2}; border: 1px solid {p.hairline};
+    QComboBox QAbstractItemView {{ background: {popup}; border: {b}px solid {line};
         border-radius: {rc}px; padding: 4px; outline: none;
         selection-background-color: {p.accent_soft}; selection-color: {p.text}; }}
     QSpinBox::up-button, QSpinBox::down-button, QTimeEdit::up-button, QTimeEdit::down-button,
@@ -316,53 +433,59 @@ def stylesheet(p: Palette) -> str:
         image: url({down}); width: 12px; height: 12px; }}
 
     QListWidget, QTableWidget, QTreeView, QListView {{ background: {p.surface};
-        border: 1px solid {p.hairline}; border-radius: {rc}px; outline: none;
+        border: {b}px solid {p.hairline}; border-radius: {rc}px; outline: none;
         selection-background-color: {p.accent_soft}; selection-color: {p.text}; }}
     QListWidget::item, QTableWidget::item {{ padding: 4px; }}
     QHeaderView::section {{ background: {p.surface}; color: {p.secondary}; border: none;
-        border-bottom: 1px solid {p.hairline}; padding: 6px; {font_css(CAPTION)} }}
+        border-bottom: {b}px solid {p.hairline}; padding: 6px; {font_css(CAPTION, t)} }}
     QTableCornerButton::section {{ background: {p.surface}; border: none; }}
 
-    QPushButton {{ background: {p.surface2}; border: 1px solid {p.hairline};
-        border-radius: {rc}px; padding: 6px 14px; }}
+    QPushButton {{ background: {p.surface2}; border: {b}px solid {line};
+        border-radius: {rb}px; padding: 6px 14px; }}
     QPushButton:hover {{ background: {p.hover}; }}
     QPushButton:pressed {{ background: {p.pressed}; }}
-    QPushButton:focus {{ border: 1px solid {p.accent}; }}
+    QPushButton:focus {{ border: {fw}px solid {focus}; padding: {6 - grow}px {14 - grow}px; }}
     QPushButton:disabled {{ color: {p.muted}; }}
     QPushButton[primary="true"] {{ background: {p.accent_fill}; color: {p.accent_text};
         border: none; }}
-    QPushButton[primary="true"]:hover {{ background: {QColor(p.accent_fill).lighter(110).name()}; }}
-    QPushButton[primary="true"]:pressed {{ background: {QColor(p.accent_fill).darker(110).name()}; }}
+    QPushButton[primary="true"]:hover {{ background: {qcolor(p.accent_fill).lighter(110).name()}; }}
+    QPushButton[primary="true"]:pressed {{ background: {qcolor(p.accent_fill).darker(110).name()}; }}
+    QPushButton[primary="true"]:focus {{ border: {max(fw, 2)}px solid {p.text};
+        padding: {6 - max(fw, 2)}px {14 - max(fw, 2)}px; }}
+    QPushButton[danger="true"][primary="true"] {{ background: {p.danger}; color: {p.on_danger}; }}
     QPushButton[danger="true"] {{ color: {p.danger}; }}
-    QToolButton#IconButton {{ background: transparent; border: none; border-radius: {rc}px;
-        padding: 6px; }}
+    QToolButton#IconButton {{ background: transparent; border: {fw}px solid transparent;
+        border-radius: {rb}px; padding: {6 - fw}px; }}
     QToolButton#IconButton:hover {{ background: {p.hover}; }}
     QToolButton#IconButton:pressed {{ background: {p.pressed}; }}
     QToolButton#IconButton:checked {{ background: {p.accent_soft}; }}
+    QToolButton#IconButton:focus {{ border: {fw}px solid {focus}; }}
 
     QLabel[muted="true"] {{ color: {p.muted}; }}
     QLabel[secondary="true"] {{ color: {p.secondary}; }}
     QLabel[error="true"] {{ color: {p.danger}; }}
     QLabel[ok="true"] {{ color: {p.success}; }}
-    QLabel[caption="true"] {{ {font_css(CAPTION)} }}
-    QLabel[heading="true"] {{ {font_css(TITLE)} font-weight: {SEMIBOLD}; }}
+    QLabel[caption="true"] {{ {font_css(CAPTION, t)} }}
+    QLabel[heading="true"] {{ {font_css(TITLE, t)} font-weight: {heading_weight}; }}
 
-    QGroupBox {{ background: {p.surface}; border: 1px solid {p.hairline}; border-radius: {rp}px;
-        margin-top: 22px; padding: 12px; }}
+    QGroupBox {{ background: {p.surface}; border: {b}px solid {p.hairline};
+        border-radius: {rp}px; margin-top: 22px; padding: 12px; }}
     QGroupBox::title {{ subcontrol-origin: margin; left: 2px; top: 0; color: {p.secondary};
-        {font_css(CAPTION)} }}
+        {font_css(CAPTION, t)} }}
 
     QCheckBox {{ spacing: 8px; }}
     QCheckBox::indicator, QAbstractItemView::indicator {{ width: 16px; height: 16px;
-        border: 1px solid {p.muted}; border-radius: 4px; background: transparent; }}
+        border: {b}px solid {p.muted}; border-radius: {min(rc, 4)}px; background: transparent; }}
     QCheckBox::indicator:hover {{ border-color: {p.secondary}; }}
+    QCheckBox::indicator:focus {{ border: {fw}px solid {focus}; }}
     QCheckBox::indicator:checked, QAbstractItemView::indicator:checked {{
-        background: {p.accent_fill}; border: 1px solid {p.accent_fill}; image: url({check}); }}
+        background: {p.accent_fill}; border: {b}px solid {p.accent_fill}; image: url({check}); }}
 
     QSlider::groove:horizontal {{ height: 4px; background: {p.border}; border-radius: 2px; }}
     QSlider::sub-page:horizontal {{ background: {p.accent}; border-radius: 2px; }}
     QSlider::handle:horizontal {{ background: {p.text}; width: 14px; height: 14px;
         margin: -5px 0; border-radius: 7px; }}
+    QSlider::handle:horizontal:focus {{ background: {focus}; }}
 
     QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
     QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 2px; }}
@@ -373,12 +496,13 @@ def stylesheet(p: Palette) -> str:
     QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page,
     QScrollBar::sub-page {{ background: none; height: 0; width: 0; }}
 
-    QMenu {{ background: {p.surface2}; border: 1px solid {p.hairline}; border-radius: {rc}px;
+    QMenu {{ background: {popup}; border: {b}px solid {line}; border-radius: {rc}px;
         padding: 4px; }}
-    QMenu::item {{ padding: 6px 18px; border-radius: 6px; }}
+    QMenu::item {{ padding: 6px 18px; border-radius: {min(rc, 6)}px; }}
     QMenu::item:selected {{ background: {p.accent_soft}; color: {p.text}; }}
     QMenu::separator {{ height: 1px; background: {p.hairline}; margin: 4px 8px; }}
     """
+    return sheet + (t.qss(p, t) if t.qss else "")
 
 
 class ScrollbarReveal(QObject):
@@ -417,31 +541,56 @@ class _ThemeSignals(QObject):
 
 
 signals = _ThemeSignals()
-_current: Palette | None = None
+_tokens: Tokens | None = None
+
+
+def tokens(style: str = "classic", mode: str = "dark", accent: str = ACCENTS["Violet"],
+           reduce_transparency: bool = False) -> Tokens:
+    """The token set for ``style`` in ``mode`` (dark | light | system) with ``accent``."""
+    dark = system_prefers_dark() if mode == "system" else mode != "light"
+    if not QColor(accent).isValid():
+        accent = ACCENTS["Violet"]
+    return _build(style, dark, QColor(accent).name(), reduce_transparency)
+
+
+@functools.lru_cache(maxsize=64)
+def _build(style: str, dark: bool, accent: str, reduce_transparency: bool) -> Tokens:
+    from wisp.ui import themes
+
+    return themes.build(style, dark, accent, reduce_transparency)
+
+
+def current_tokens() -> Tokens:
+    global _tokens
+    if _tokens is None:
+        _tokens = tokens()
+    return _tokens
 
 
 def current() -> Palette:
-    global _current
-    if _current is None:
-        _current = palette("dark", ACCENTS["Violet"])
-    return _current
+    return current_tokens().palette
 
 
-def set_current(p: Palette) -> None:
-    global _current
-    _current = p
-    signals.changed.emit(p)
+def set_current(p: Palette, t: Tokens | None = None) -> None:
+    """Make ``t`` (or the current style with palette ``p``) current and tell every widget."""
+    global _tokens
+    if t is None:
+        from dataclasses import replace
+
+        island = p if p.dark else palette("dark", p.accent)
+        t = replace(current_tokens(), palette=p, island=island)
+    _tokens = t
+    signals.changed.emit(t.palette)
 
 
-DARK_SURFACE_PROPERTY = "darkSurface"  # set on the island: it is black in either theme (D-045)
+DARK_SURFACE_PROPERTY = "darkSurface"  # set on the island: its own palette (D-045, D-063)
 
 
 def palette_for(widget: QWidget | None) -> Palette:
-    """The palette a widget is drawn with: the app's, or the dark one inside a widget marked
-    with DARK_SURFACE_PROPERTY (the island)."""
+    """The palette a widget is drawn with: the app's, or the style's island palette inside a
+    widget marked with DARK_SURFACE_PROPERTY (the island)."""
     while widget is not None:
         if widget.property(DARK_SURFACE_PROPERTY):
-            app = current()
-            return app if app.dark else palette("dark", app.accent)
+            return current_tokens().island
         widget = widget.parentWidget()
     return current()

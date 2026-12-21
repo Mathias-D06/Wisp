@@ -39,9 +39,21 @@ def state_color(state: str, accent: str, p: theme.Palette | None = None) -> QCol
                    "error": p.danger}.get(state, accent))
 
 
-def paint_orb(painter: QPainter, size: float, color: QColor, glow: float, scale: float) -> None:
+def paint_orb(painter: QPainter, size: float, color: QColor, glow: float, scale: float,
+              state: str = "idle", now: float = 0.0, level: float = 0.0,
+              kind: str | None = None) -> None:
     """Draw the orb mark centred in a ``size`` square: a soft halo (``glow`` 0–1) and a
-    shaded core scaled by ``scale``."""
+    shaded core scaled by ``scale``. A style draws its own mark (``Tokens.orb``,
+    ui/themes/orbs.py) from the same state, time and 0–1 sound level (D-063)."""
+    kind = kind or theme.current_tokens().orb
+    if kind != "sphere":
+        from wisp.ui.themes import orbs
+
+        painter_fn = orbs.PAINTERS.get(kind)
+        if painter_fn is not None:
+            painter_fn(painter, orbs.OrbFrame(size, QColor(color), glow, scale, state, now,
+                                              level, motion.enabled()))
+            return
     center = QPointF(size / 2, size / 2)
     core = size * 0.30 * scale
     painter.setPen(Qt.PenStyle.NoPen)
@@ -146,8 +158,10 @@ class Orb(QWidget):
         return orb_look(self.state, now, self._smoothed, motion.enabled())
 
     def paintEvent(self, _event) -> None:
-        glow, scale = self.frame(time.monotonic())
+        now = time.monotonic()
+        glow, scale = self.frame(now)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        paint_orb(painter, self.width(), state_color(self.state, self._accent), glow, scale)
+        paint_orb(painter, self.width(), state_color(self.state, self._accent), glow, scale,
+                  self.state, now, self._smoothed)
         painter.end()

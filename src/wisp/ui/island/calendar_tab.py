@@ -125,8 +125,9 @@ class MonthGrid(QWidget):
                 box = self.cell(row, column).adjusted(2, 2, -2, -2)
                 if day == self.selected:
                     painter.setPen(Qt.PenStyle.NoPen)
-                    painter.setBrush(QColor(p.surface2))
-                    painter.drawRoundedRect(box, theme.RADIUS_CONTROL, theme.RADIUS_CONTROL)
+                    painter.setBrush(theme.qcolor(p.surface2))
+                    radius = theme.current_tokens().radius_control
+                    painter.drawRoundedRect(box, radius, radius)
                 color = p.text if day.month == self.month.month else p.muted
                 if day == self.today:
                     color = p.accent
@@ -187,7 +188,7 @@ class CalendarTab(QWidget):
         prompt_row = QHBoxLayout(self.prompt)
         self.prompt_text = QLabel()
         self.prompt_text.setWordWrap(True)
-        self.prompt_button = QPushButton()
+        self.prompt_button = QPushButton("Connect Google Calendar")  # renamed as it changes
         self.prompt_button.setObjectName("KeyPrompt")
         self.prompt_button.clicked.connect(self.open_accounts)
         prompt_row.addWidget(self.prompt_text, 1)
