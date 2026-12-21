@@ -7,7 +7,6 @@ import pytest
 from PySide6.QtWidgets import QLabel, QMessageBox
 
 from wisp.audio.devices import AudioDevice
-from wisp.keystore import KeyStore
 from wisp.settings import SettingsStore
 from wisp.stores.action_log import ActionLog
 from wisp.tools.registry import ToolRegistry
@@ -162,32 +161,31 @@ def test_action_log_clear_asks(log_page, monkeypatch):
     assert log_page.table.rowCount() == 0 and log_page.action_log.recent() == []
 
 
-# ----- F11.2: key tested before it is stored ------------------------------------------------------
+# ----- D-064: Antigravity CLI check and dynamic model refresh -------------------------------------
 @pytest.mark.windows
 def test_key_is_tested_before_saving(qtbot, tmp_path, monkeypatch):
     from wisp import startup
-    from wisp.ai.gemini import KeyCheck
-    from wisp.ui.settings import general_page
+    from wisp.ai import agy
     from wisp.ui.settings.general_page import GeneralPage
 
     monkeypatch.setattr(startup, "is_enabled", lambda: False)
-    checked = []
+    calls = []
 
-    def fake_validate(key, live, text):
-        checked.append((key, live, text))
-        return KeyCheck(len(checked) > 1, "Key works." if len(checked) > 1 else "Key rejected.")
+    def fake_check():
+        calls.append("check")
+        return (len(calls) > 1, "Antigravity CLI ready (2 models)." if len(calls) > 1
+                else "Please run agy login.")
 
-    monkeypatch.setattr(general_page, "validate_key", fake_validate)
-    keystore = KeyStore(tmp_path / "k.bin")
-    page = GeneralPage(SettingsStore(tmp_path / "s.json"), keystore)
+    monkeypatch.setattr(agy, "check_cli", fake_check)
+    monkeypatch.setattr(agy, "list_models", lambda: [
+        ("gemini-4-hydrogen-low", "Hydrogen Low"),
+        ("gemini-4-neon-high", "Neon High"),
+    ])
+    page = GeneralPage(SettingsStore(tmp_path / "s.json"))
     qtbot.addWidget(page)
     page.load(SettingsStore(tmp_path / "s.json").get())
-    page.key_edit.setText(FAKE_KEY)
-    page._test_and_save()
-    qtbot.waitUntil(lambda: page.key_message.text() == "Key rejected.", timeout=3000)
-    assert keystore.get() is None and not page.save_anyway_button.isHidden()
-    page._test_and_save()
-    qtbot.waitUntil(lambda: page.key_message.text() == "Key works.", timeout=3000)
-    assert keystore.get() == FAKE_KEY and page.key_edit.text() == ""
-    assert checked[0][1:] == ("gemini-3.8-live", "gemini-3.8-flash")
-    assert FAKE_KEY not in page.key_status.text()  # shown masked only
+    page._check_cli()
+    qtbot.waitUntil(lambda: page.cli_message.text() == "Please run agy login.", timeout=3000)
+    page._check_cli()
+    qtbot.waitUntil(lambda: "ready" in page.cli_message.text().lower(), timeout=3000)
+    assert page.dictation_model.findData("gemini-4-neon-high") >= 0

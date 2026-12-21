@@ -50,10 +50,10 @@ for wrapper in ("comtypes.gen.UIAutomationClient", "comtypes.gen.NETWORKLIST"):
         raise SystemExit(f"{wrapper} missing: run packaging/build.py")
 datas = (
     copy_metadata("APScheduler")  # trigger/executor aliases are entry points
-    + copy_metadata("google-genai")
     + [(str(ROOT / "build" / "THIRD_PARTY_NOTICES.txt"), ".")]
     + [(str(ROOT / "LICENSE"), ".")]  # Wisp's MIT licence, next to the notices
     + [(str(ROOT / "src" / "wisp" / "assets" / "icons"), "wisp/assets/icons")]  # Lucide (ISC)
+    + [(str(ROOT / "src" / "wisp" / "assets" / "fonts"), "wisp/assets/fonts")]  # OFL (D-063)
 )
 
 a = Analysis(  # noqa: F821
@@ -61,7 +61,8 @@ a = Analysis(  # noqa: F821
     pathex=[str(ROOT / "src")],
     hiddenimports=hiddenimports,
     datas=datas,
-    excludes=["tkinter", "pytest", "_pytest", "pytestqt", "IPython", "matplotlib"],
+    # google.genai: only the unused Gemini Live path and the tests import it, lazily (D-065)
+    excludes=["tkinter", "pytest", "_pytest", "pytestqt", "IPython", "matplotlib", "google.genai"],
     noarchive=False,
 )
 # Not needed (D-037): Qt's software OpenGL fallback and translations (a Qt Widgets app with an

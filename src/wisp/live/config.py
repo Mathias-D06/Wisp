@@ -1,17 +1,16 @@
-"""Builds the Live session setup: system instruction, voice, tools, VAD, compression, resumption.
+"""Prompt builders for voice/chat sessions (D-040, D-064).
 
-Every field is documented at ai.google.dev/gemini-api/docs/live-api/* and proven to serialise by
-``spikes/live_config_build.py``. The instruction is deliberately short to keep tokens low.
+Removes the runtime ``google.genai`` dependency: ``agy_system_prompt`` formats the Wisp system
+instruction and compact tool catalogue for ``agy`` CLI structured JSON turns.
 """
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from typing import Any
 
-from google.genai import types
-
-from wisp.settings import CUSTOM_PERSONALITY_MAX, Settings, language_code
+from wisp.settings import CUSTOM_PERSONALITY_MAX, Settings
 
 PERSONALITIES = {
     "friendly": "warm, upbeat and concise",
@@ -30,8 +29,6 @@ def personality_text(settings: Settings) -> str:
 
 
 def language_rule(language: str) -> str:
-    """Native-audio Live models pick the language themselves and don't accept a language code;
-    the system instruction is the documented way to restrict it (D-040)."""
     return (f"Language: the user speaks {language}. Always understand the user as speaking "
             f"{language} and always reply in {language}, even if the audio is unclear or "
             f"sounds like another language — then ask them, in {language}, to repeat. Switch "
@@ -70,58 +67,48 @@ def system_instruction(settings: Settings, facts: list[str], now: datetime) -> s
 
 
 def is_extended_thinking(model: str) -> bool:
-    return "extended-thinking" in model
+    return "extended-thinking" in model or "xhigh" in model
 
 
-def function_declarations(declarations: list[dict[str, Any]], model: str) -> list[Any]:
-    """The extended-thinking Live model requires NON_BLOCKING on every declaration
-    (google-gemini/gemini-skills gemini-live-api-dev); the default model blocks until the tool
-    response arrives (ai.google.dev live-api/tools), which keeps turn order deterministic."""
-    result = []
-    for declaration in declarations:
-        fd = types.FunctionDeclaration(**declaration)
-        if is_extended_thinking(model):
-            fd.behavior = types.Behavior.NON_BLOCKING
-        result.append(fd)
-    return result
+def _compact_tool_list(declarations: list[dict[str, Any]]) -> str:
+    if not declarations:
+        return "No tools are currently enabled."
+    lines: list[str] = []
+    for decl in declarations:
+        name = decl.get("name", "")
+        desc = " ".join(str(decl.get("description") or "").split())
+        params = decl.get("parameters") or {}
+        props = params.get("properties") or {}
+        required = set(params.get("required") or [])
+        args_desc = []
+        for pname, spec in props.items():
+            ptype = spec.get("type", "string") if isinstance(spec, dict) else "string"
+            star = "*" if pname in required else ""
+            args_desc.append(f"{pname}{star}: {ptype}")
+        sig = ", ".join(args_desc)
+        lines.append(f"- {name}({sig}): {desc}")
+    return "\n".join(lines)
 
 
-def transcription_config(language: str) -> types.AudioTranscriptionConfig:
-    """``languageCodes`` are documented as BCP-47 hints about the languages in the audio
-    (ai.google.dev/api/live, AudioTranscriptionConfig)."""
-    code = language_code(language)
-    return types.AudioTranscriptionConfig(language_codes=[code] if code else None)
-
-
-def build_live_config(
+def agy_system_prompt(
     settings: Settings,
     declarations: list[dict[str, Any]],
-    instruction: str,
-    handle: str | None,
-) -> types.LiveConnectConfig:
-    always_listening = settings.audio.always_listening
-    vad = types.AutomaticActivityDetection(disabled=not always_listening)
-    if always_listening:
-        # 500-800 ms of silence is the documented recommendation for natural turns.
-        vad.silence_duration_ms = 700
-        vad.prefix_padding_ms = 200
-    config = types.LiveConnectConfig(
-        response_modalities=["AUDIO"],
-        speech_config=types.SpeechConfig(
-            voice_config=types.VoiceConfig(
-                prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=settings.loadout.voice)
-            )
-        ),
-        system_instruction=instruction,
-        input_audio_transcription=transcription_config(settings.ai.language),
-        output_audio_transcription=transcription_config(settings.ai.language),
-        context_window_compression=types.ContextWindowCompressionConfig(
-            sliding_window=types.SlidingWindow()
-        ),
-        session_resumption=types.SessionResumptionConfig(handle=handle),
-        realtime_input_config=types.RealtimeInputConfig(automatic_activity_detection=vad),
+    facts: list[str],
+    now: datetime,
+) -> str:
+    """Build the full system + tools + JSON-output prompt for ``agy`` CLI voice/chat turns."""
+    base = system_instruction(settings, facts, now)
+    tools_text = _compact_tool_list(declarations)
+    return (
+        f"{base}\n\n"
+        "Available Wisp tools (do NOT use built-in shell/file tools; request Wisp tools in JSON):\n"
+        f"{tools_text}\n\n"
+        "Output ONLY valid JSON matching the schema:\n"
+        + json.dumps({
+            "user_transcript": "what the user said (when audio is attached, else empty string)",
+            "reply": "your short spoken/displayed reply to the user (empty if calling tools first)",
+            "tool_calls": [{"name": "tool_name", "args": {"arg": "value"}}],
+        })
+        + "\nWhen you need tool results before answering, include them in tool_calls; Wisp will "
+        "execute them and send the results back on the next turn."
     )
-    fds = function_declarations(declarations, settings.ai.live_model)
-    if fds:
-        config.tools = [types.Tool(function_declarations=fds)]
-    return config

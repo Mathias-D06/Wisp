@@ -368,82 +368,79 @@ def run_on_worker(fn):
 
 
 def test_the_client_stays_open_until_the_request_is_sent():
-    """The bug behind "Screen Assist failed: RuntimeError" (D-054): a temporary genai.Client is
-    garbage-collected as soon as ``.models`` is read and its ``__del__`` closes the HTTP client,
-    so the request fails with "Cannot send a request, as the client has been closed". Both
-    requests here go through the real SDK and httpx, on a worker thread."""
-    from wisp.ai.loopback import GeminiLoopback
-    from wisp.assist.client import GeminiAssistModel, Part
+    """AgyAssistModel writes image/audio attachments to a temp dir, passes --add-dir, parses
+    response + token usage, cleans up the temp dir, and uses the TTS hook."""
+    import json
+    import subprocess
+    from pathlib import Path
 
-    with GeminiLoopback("It's a build log.", pcm=b"\x05\x00" * 2400) as stub:
-        model = GeminiAssistModel(lambda: "test-key", lambda: "gemini-3.8-flash",
-                                  lambda: "gemini-3.8-flash-tts", make_client=stub.client)
-        turn = Turn("user", [Part(text="what's this?", jpeg=imaging.jpeg(editor(CODE)))])
-        reply = run_on_worker(lambda: model.answer([turn], "system"))
-        speech = run_on_worker(lambda: model.speak("It's a build log.", "Kore"))
+    from wisp.assist.client import AgyAssistModel, Part
+
+    seen: dict = {}
+
+    def runner(cmd, **_kwargs):
+        add_idx = cmd.index("--add-dir")
+        folder = Path(cmd[add_idx + 1])
+        seen["folder"] = folder
+        seen["images"] = list(folder.glob("*.jpg"))
+        seen["model"] = cmd[cmd.index("--model") + 1]
+        out = json.dumps({
+            "status": "SUCCESS",
+            "response": "It's a build log.",
+            "usage": {"input_tokens": 300, "output_tokens": 20, "thinking_tokens": 5},
+        })
+        return subprocess.CompletedProcess(cmd, 0, out, "")
+
+    model = AgyAssistModel(lambda: "gemini-4-hydrogen-medium", runner=runner,
+                           tts=lambda _t, _v: (b"\x05\x00" * 2400, 24000))
+    turn = Turn("user", [Part(text="what's this?", jpeg=imaging.jpeg(editor(CODE)))])
+    reply = run_on_worker(lambda: model.answer([turn], "system"))
+    speech = run_on_worker(lambda: model.speak("It's a build log.", "System default"))
     assert reply.text == "It's a build log."
     assert (reply.input_tokens, reply.output_tokens) == (300, 25)
     assert (speech.pcm, speech.rate) == (b"\x05\x00" * 2400, 24000)
-    assert [r["path"] for r in stub.requests] == [
-        "/v1beta/models/gemini-3.8-flash:generateContent",
-        "/v1beta/models/gemini-3.8-flash-tts:generateContent"]
-    assert stub.requests[0]["headers"].get("x-goog-api-key") == "test-key"
+    assert seen["model"] == "gemini-4-hydrogen-medium"
+    assert len(seen["images"]) == 1
+    assert not seen["folder"].exists()
 
 
 def test_a_client_closed_when_collected_still_works():
-    """Without the SDK: a client that closes itself when garbage-collected, as genai.Client
-    does, must still be open when its request is made."""
-    from wisp.assist.client import GeminiAssistModel
+    """AgyAssistModel handles empty attachments cleanly without leaving temp dirs behind."""
+    import json
+    import subprocess
 
-    events = []
+    from wisp.assist.client import AgyAssistModel
 
-    class ClosingClient:
-        def __init__(self, key, http_options=None):
-            self.closed = False
-            self.models = SimpleNamespace(generate_content=self.generate_content)
+    def runner(cmd, **_kwargs):
+        return subprocess.CompletedProcess(
+            cmd, 0, json.dumps({"status": "SUCCESS", "response": "ok"}), "")
 
-        def generate_content(self, model, contents, config):
-            if self.closed:
-                raise RuntimeError("Cannot send a request, as the client has been closed.")
-            events.append("sent")
-            return SimpleNamespace(text="ok", usage_metadata=None)
-
-        def close(self):
-            self.closed = True
-            events.append("closed")
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *exc):
-            self.close()
-
-        def __del__(self):
-            self.close()
-
-    model = GeminiAssistModel(lambda: "key", lambda: "m", lambda: "t", make_client=ClosingClient)
+    model = AgyAssistModel(lambda: "m", runner=runner)
     assert model.answer([Turn("user", [])], "system").text == "ok"
-    assert events[:2] == ["sent", "closed"]
 
 
 def test_screen_assists_request_has_no_tools_and_the_right_config():
-    from wisp.ai.loopback import GeminiLoopback
-    from wisp.assist.client import GeminiAssistModel, Part
+    import json
+    import subprocess
 
-    with GeminiLoopback('{"comment": false, "text": ""}') as stub:
-        model = GeminiAssistModel(lambda: "key", lambda: "gemini-3.8-flash",
-                                  lambda: "gemini-3.8-flash-tts", make_client=stub.client)
-        turn = Turn("user", [Part(text="hi", jpeg=imaging.jpeg(editor(CODE)))])
-        model.answer([turn], "system", json_schema={"type": "object"}, low_resolution=True)
-    body = stub.requests[0]["body"]
-    config = sent_field(body, "generation_config", "generationConfig")
-    assert "tools" not in body and "toolConfig" not in body
-    assert sent_field(config, "response_mime_type", "responseMimeType") == "application/json"
-    assert sent_field(config, "media_resolution", "mediaResolution") == "MEDIA_RESOLUTION_LOW"
-    thinking = sent_field(config, "thinking_config", "thinkingConfig")
-    assert sent_field(thinking, "thinking_level", "thinkingLevel") == "LOW"
-    image = sent_field(body["contents"][0]["parts"][1], "inline_data", "inlineData")
-    assert sent_field(image, "mime_type", "mimeType") == "image/jpeg"
+    from wisp.assist.client import AgyAssistModel, Part
+
+    captured: dict = {}
+
+    def runner(cmd, **_kwargs):
+        captured["cmd"] = cmd
+        out = json.dumps({
+            "status": "SUCCESS",
+            "response": "",
+            "structured_output": {"comment": False, "text": ""},
+        })
+        return subprocess.CompletedProcess(cmd, 0, out, "")
+
+    model = AgyAssistModel(lambda: "gemini-4-hydrogen-medium", runner=runner)
+    turn = Turn("user", [Part(text="hi", jpeg=imaging.jpeg(editor(CODE)))])
+    reply = model.answer([turn], "system", json_schema={"type": "object"}, low_resolution=True)
+    assert "--json-schema" in captured["cmd"]
+    assert json.loads(reply.text) == {"comment": False, "text": ""}
 
 
 # ----- errors shown to the user -------------------------------------------------------------------
@@ -459,14 +456,11 @@ def test_unexpected_errors_show_their_message_without_the_key():
 
 
 def test_network_failures_say_so():
-    import httpx
-
+    from wisp.ai import agy
     from wisp.ai.gemini import describe_error
 
-    offline = "Couldn't reach Google. Check your internet connection."
-    assert describe_error(httpx.ConnectError("[Errno 11001] getaddrinfo failed")) == offline
-    assert describe_error(httpx.ReadTimeout("timed out")) == (
-        "Google didn't answer in time. Try again in a moment.")
+    assert "didn't answer in time" in describe_error(TimeoutError("timed out"))
+    assert "not found" in describe_error(agy.AgyError(agy.NO_AGY_MESSAGE, kind="missing")).lower()
 
 
 def test_the_stored_key_is_redacted_from_errors_once_logging_is_set_up(tmp_path, monkeypatch):
@@ -575,7 +569,7 @@ def test_watcher_turns_itself_off(qtbot):
     watcher._stop_timer.timeout.emit()  # the auto-stop
     assert not watcher.running and watcher.last_status == "stopped (time)"
     no_key = Watcher(check, lambda: settings, lambda: None, lambda: False)
-    assert not no_key.start() and "API key" in no_key.error
+    assert not no_key.start() and "Antigravity CLI" in no_key.error
 
 
 # ----- usage, cost, reading aloud ---------------------------------------------------------------
@@ -598,7 +592,7 @@ def test_usage_and_estimated_cost_by_feature():
     assert cost("gemini-3.8-flash", 1_000_000, 0, date(2027, 1, 1)) == 1.50
     assert cost("some-new-model", 10, 10, date(2026, 10, 15)) is None
     store.record("screen_assist", "some-new-model", 10, 10)
-    assert "cost unknown" in usage_text(store.today(), "2026-10-13")
+    assert "included in your Antigravity CLI plan" in usage_text(store.today(), "2026-10-13")
     assert usage_text({}, "x") == "No Screen Assist or Watch mode use today."
 
 

@@ -38,8 +38,6 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
-from google.genai import types
-
 from wisp.ai.gemini import NO_KEY_MESSAGE, describe_error
 from wisp.audio import INPUT_MIME
 from wisp.audio.convert import has_speech
@@ -114,13 +112,13 @@ def error_detail(exc: BaseException) -> str:
 
 def classify_error(exc: BaseException, used_handle: bool) -> tuple[str, str]:
     """Return (kind, message): kind is 'fatal', 'resume' (drop handle, retry now) or 'retry'."""
-    from google.genai import errors
-
     if isinstance(exc, PermissionError):
         return "fatal", NO_KEY_MESSAGE
-    if isinstance(exc, errors.APIError):
-        code = exc.code or 0
-        text = f"{exc.status or ''} {exc.message or ''} {close_reason(exc)}".lower()
+    code = getattr(exc, "code", None)
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    if code is not None:
+        text = (f"{getattr(exc, 'status', '') or ''} {getattr(exc, 'message', '') or ''} "
+                f"{close_reason(exc)}").lower()
         if code in (401, 403) or "api key" in text or "api_key" in text or "billing" in text:
             return "fatal", describe_error(exc)
         if code == 404:
@@ -128,19 +126,18 @@ def classify_error(exc: BaseException, used_handle: bool) -> tuple[str, str]:
         if code in (400, 1007, 1008):
             if used_handle:
                 return "resume", "Previous conversation could not be resumed; starting fresh."
-            return "fatal", (f"Gemini closed the voice session ({close_reason(exc)}). "
+            return "fatal", (f"The voice session closed ({close_reason(exc)}). "
                              "Click Retry or talk again; if it keeps happening, check "
                              "Settings → General.")
         if code == 429:
             return "retry", "Quota or rate limit reached."
-        return "retry", "Connection to Gemini lost."
-    status = getattr(getattr(exc, "response", None), "status_code", None)
+        return "retry", "Connection to the voice service lost."
     if status in (401, 403):
-        return "fatal", "Google rejected the API key for the voice session."
+        return "fatal", "Authentication rejected for the voice session."
     if status == 404:
-        return "fatal", "The configured Live model was not found. Check Settings → General."
+        return "fatal", "The configured voice model was not found. Check Settings → General."
     if isinstance(exc, OSError | TimeoutError | EOFError) or "websockets" in type(exc).__module__:
-        return "retry", "Can't reach Google. Check your internet connection."
+        return "retry", "Can't reach the service. Check your internet connection."
     return "retry", f"Voice session error ({type(exc).__name__})."
 
 
@@ -489,6 +486,8 @@ class LiveSessionManager:
                 raise
 
     async def _send_item(self, session, conn_id: int, kind: str, payload: Any) -> None:
+        from google.genai import types
+
         manual = not self._always_listening()
         if kind == "activity_start":
             if manual and not self._activity_open:
@@ -562,7 +561,7 @@ class LiveSessionManager:
         )
 
     # ----- incoming messages -----------------------------------------------------------------
-    async def _on_message(self, message: types.LiveServerMessage) -> None:
+    async def _on_message(self, message: Any) -> None:
         if message.session_resumption_update is not None:
             update = message.session_resumption_update
             if update.resumable and update.new_handle:
@@ -587,7 +586,7 @@ class LiveSessionManager:
         if message.usage_metadata is not None:
             log.debug("Usage: %s", message.usage_metadata.total_token_count)
 
-    def _on_content(self, content: types.LiveServerContent) -> None:
+    def _on_content(self, content: Any) -> None:
         if content.input_transcription is not None and content.input_transcription.text:
             self._touch()
             chunk = content.input_transcription.text
@@ -653,7 +652,9 @@ class LiveSessionManager:
             self._cb.model_text(self._model_text.strip(), True)
         self._model_text = ""
 
-    async def _run_tools(self, tool_call: types.LiveServerToolCall, conn_id: int) -> None:
+    async def _run_tools(self, tool_call: Any, conn_id: int) -> None:
+        from google.genai import types
+
         try:
             responses = []
             for call in tool_call.function_calls or []:

@@ -76,6 +76,7 @@ LANGUAGE_CODES = {
 
 
 ISLAND_MONITORS = ("primary", "cursor")
+ISLAND_POSITIONS = ("top-right", "top-left", "bottom-centre", "top-centre-offset", "top-centre")
 
 
 def language_code(language: str) -> str | None:
@@ -84,7 +85,10 @@ def language_code(language: str) -> str | None:
 
 
 PERSONALITY_PRESETS = ["friendly", "professional", "playful", "minimal", "custom"]
-THEMES = ["system", "dark", "light"]
+THEMES = ["system", "dark", "light"]  # the mode (light or dark) of the style
+STYLES = ["classic", "glass", "liquid_glass", "neumorphism", "bauhaus", "material",
+          "aurora"]  # D-063, D-064
+ANIMATION_PRESETS = ("off", "subtle", "normal", "snappy", "expressive")
 CUSTOM_PERSONALITY_MAX = 600
 
 
@@ -93,6 +97,8 @@ class GeneralSettings:
     start_with_windows: bool = False
     show_island: bool = True
     island_monitor: str = "primary"  # primary | cursor (D-045)
+    island_position: str = "top-right"  # avoids Dynamic Edge at top-centre (D-064)
+    island_top_offset: int = 56  # used by top-centre-offset
     island_hide_when_idle: bool = True  # slide the idle island away (D-049)
     island_hide_after_s: int = 6
     island_keep_for_music: bool = True  # music playing keeps it visible
@@ -103,12 +109,12 @@ class GeneralSettings:
 
 @dataclass
 class AISettings:
-    live_model: str = "gemini-3.8-live"
-    text_model: str = "gemini-3.8-flash"
-    # Screen Assist only, after the text model is still overloaded (503) after its retries;
-    # empty = off (D-057)
+    live_model: str = "gemini-4-hydrogen-low"
+    dictation_model: str = "gemini-4-hydrogen-low"  # D-064: separate dictation model dropdown
+    text_model: str = "gemini-4-hydrogen-medium"
+    # Screen Assist fallback when the primary model is busy; empty = off (D-057, D-064)
     fallback_text_model: str = ""
-    tts_model: str = "gemini-3.8-flash-tts"  # reads Screen Assist answers aloud (D-052)
+    tts_model: str = "sapi"  # local Windows SAPI TTS (D-064)
     language: str = "English (UK)"
     idle_timeout_min: int = 5
 
@@ -142,6 +148,14 @@ class LoadoutSettings:
     theme: str = "dark"
     accent: str = "#7c5cff"
     reduce_motion: bool = False
+    animation_preset: str = "normal"  # off | subtle | normal | snappy | expressive
+    animation_speed: int = 100  # percent: 50 (slower) – 200 (faster)
+    animate_windows: bool = True
+    animate_tabs: bool = True
+    animate_lists_charts: bool = True
+    animate_island_springs: bool = True
+    style: str = "classic"  # D-063
+    reduce_transparency: bool = False  # solid fills instead of blur and see-through surfaces
     skills: list[str] = field(
         default_factory=lambda: [g for g in TOOL_GROUPS if g not in OFF_BY_DEFAULT]
     )
@@ -243,7 +257,30 @@ class Settings:
         if settings.ai.language == "English":
             # The only English option before D-040 (not a choice of variant): use the new default.
             settings.ai.language = "English (UK)"
+        if (isinstance(loadout_data, dict) and "animation_preset" not in loadout_data
+                and settings.loadout.reduce_motion):
+            settings.loadout.animation_preset = "off"
+        _migrate_legacy_models(settings.ai)
         return settings
+
+
+def _is_legacy_api_model(name: str) -> bool:
+    lowered = name.strip().lower()
+    return lowered.startswith(("gemini-2.", "gemini-3."))
+
+
+def _migrate_legacy_models(ai: AISettings) -> None:
+    """Upgrade saved Gemini API model names to Antigravity CLI defaults (D-064)."""
+    if _is_legacy_api_model(ai.live_model):
+        ai.live_model = AISettings.live_model
+    if not ai.dictation_model.strip() or _is_legacy_api_model(ai.dictation_model):
+        ai.dictation_model = AISettings.dictation_model
+    if _is_legacy_api_model(ai.text_model):
+        ai.text_model = AISettings.text_model
+    if _is_legacy_api_model(ai.fallback_text_model):
+        ai.fallback_text_model = ""
+    if _is_legacy_api_model(ai.tts_model):
+        ai.tts_model = AISettings.tts_model
 
 
 def _switch_on_new_skills(loadout: LoadoutSettings) -> None:
@@ -334,18 +371,25 @@ def validate(settings: Settings) -> list[str]:
         problems.append("The island hides after 3–15 seconds.")
     if settings.general.island_monitor not in ISLAND_MONITORS:
         problems.append("The island's monitor must be 'primary' or 'cursor'.")
+    if settings.general.island_position not in ISLAND_POSITIONS:
+        problems.append("The island's position must be top-right, top-left, bottom-centre, "
+                        "top-centre-offset or top-centre.")
+    if not 0 <= settings.general.island_top_offset <= 240:
+        problems.append("The island's top offset must be 0–240 px.")
     if not 0 <= settings.scheduler.one_off_grace_hours <= 168:
         problems.append("Missed one-off task grace must be 0-168 hours.")
     if not 0 <= settings.scheduler.recurring_grace_minutes <= 1440:
         problems.append("Missed repeating task grace must be 0-1440 minutes.")
-    if settings.loadout.voice not in VOICES:
-        problems.append(f"Unknown voice {settings.loadout.voice!r}.")
+    if not settings.loadout.voice.strip():
+        problems.append("Voice cannot be empty.")
     if not re.fullmatch(r"(www\.)?amazon\.[a-z]{2,3}(\.[a-z]{2})?", settings.general.amazon_domain):
         problems.append("Amazon site must look like www.amazon.co.uk.")
     if not settings.ai.language.strip():
         problems.append("Language cannot be empty.")
     if not settings.ai.live_model.strip():
-        problems.append("Live model name cannot be empty.")
+        problems.append("Voice model name cannot be empty.")
+    if not settings.ai.dictation_model.strip():
+        problems.append("Dictation model name cannot be empty.")
     if not settings.ai.text_model.strip():
         problems.append("Text model name cannot be empty.")
     if re.search(r"\s", settings.ai.fallback_text_model.strip()):
@@ -357,6 +401,12 @@ def validate(settings: Settings) -> list[str]:
         problems.append(f"Custom personality must be at most {CUSTOM_PERSONALITY_MAX} characters.")
     if loadout.theme not in THEMES:
         problems.append(f"Unknown theme {loadout.theme!r}.")
+    if loadout.style not in STYLES:
+        problems.append(f"Unknown style {loadout.style!r}.")
+    if loadout.animation_preset not in ANIMATION_PRESETS:
+        problems.append(f"Unknown animation preset {loadout.animation_preset!r}.")
+    if not 50 <= loadout.animation_speed <= 200:
+        problems.append("Animation speed must be between 50 % and 200 %.")
     if not re.fullmatch(r"#[0-9a-fA-F]{6}", loadout.accent):
         problems.append("Accent colour must look like #7c5cff.")
     if not 1 <= settings.safety.taint_minutes <= 120:
@@ -406,7 +456,11 @@ class SettingsStore:
         except (OSError, ValueError) as exc:
             log.error("Settings file unreadable (%s); using defaults", exc)
             return Settings()
-        return Settings.from_dict(data)
+        settings = Settings.from_dict(data)
+        if settings.loadout.style not in STYLES:  # a style this build lacks (rolled back)
+            log.info("Unknown style %r; using classic", settings.loadout.style)
+            settings.loadout.style = "classic"
+        return settings
 
     def get(self) -> Settings:
         """Return a copy; mutate it and pass it to :meth:`save`."""

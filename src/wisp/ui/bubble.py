@@ -40,7 +40,7 @@ class AnswerBubble(QWidget):
 
     def apply_palette(self, surface: str, border: str) -> None:
         self.setStyleSheet(f"#Bubble {{ background: {surface}; border: 1px solid {border}; "
-                           f"border-radius: {theme.RADIUS_PANEL}px; }}"
+                           f"border-radius: {theme.current_tokens().radius_panel}px; }}"
                            f"#Bubble QLabel {{ line-height: 140%; }}")
 
     def show_at(self, anchor: QRect, text: str) -> None:
@@ -50,7 +50,7 @@ class AnswerBubble(QWidget):
         appearing = not self.isVisible()
         self.show()
         if appearing:
-            motion.window_fade(self, show=True)
+            motion.window_slide_fade(self, show=True, offset_y=8)
 
     def set_text(self, text: str) -> None:
         self.label.setText(text)

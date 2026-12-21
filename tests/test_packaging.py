@@ -45,7 +45,7 @@ def test_self_check_from_source(tmp_path):
     assert result.returncode == 0 and data["ok"], failed
     assert {c["check"] for c in data["checks"]} >= {"modules", "qt", "sqlite_fts5", "dpapi",
                                                      "portaudio", "winrt", "uia", "scheduler",
-                                                     "screen_assist", "gemini_config"}
+                                                     "screen_assist", "agy_config"}
     assert data["frozen"] is False
 
 
@@ -77,8 +77,9 @@ def test_notices_cover_runtime_dependencies_only():
         sys.path.remove(str(PACKAGING))
     names = {re.sub(r"[-_.]+", "-", d.metadata["Name"]).lower()
              for d in notices.runtime_closure("wisp")}
-    assert {"pyside6-essentials", "shiboken6", "google-genai", "apscheduler", "comtypes",
+    assert {"pyside6-essentials", "shiboken6", "apscheduler", "comtypes",
             "sounddevice", "numpy", "pillow", "pywin32", "winrt-runtime"} <= names
+    assert "google-genai" not in names
     assert not names & {"pytest", "ruff", "pyinstaller", "pytest-qt"}
 
 

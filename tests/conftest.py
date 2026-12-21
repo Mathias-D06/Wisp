@@ -80,6 +80,18 @@ def wisp_app(qtbot, isolated_data_dir, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def classic_style():
+    """The style is process-wide (D-063): each test starts and ends in Classic, dark."""
+    yield
+    from wisp.ui import theme
+    from wisp.ui.themes import surface
+
+    theme._tokens = None
+    if surface.active() is not None:
+        surface.install(theme.current_tokens())
+
+
+@pytest.fixture(autouse=True)
 def no_motion():
     """UI tests see end states at once; animation tests opt in with ``motion.force(True)``."""
     from wisp.ui import motion

@@ -134,7 +134,7 @@ class CircleOverlay(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         if not self.shot.isNull():
             painter.drawPixmap(self.rect(), self.shot)
-        painter.fillRect(self.rect(), QColor(0, 0, 0, 70))
+        painter.fillRect(self.rect(), theme.qcolor(theme.CIRCLE_SCRIM))
         self._paint_hint(painter)
         glow = QColor(self.accent)
         glow.setAlpha(90)

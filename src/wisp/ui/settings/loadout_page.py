@@ -27,13 +27,15 @@ from wisp.live.config import PERSONALITIES
 from wisp.settings import (
     CUSTOM_PERSONALITY_MAX,
     PERSONALITY_PRESETS,
+    STYLES,
     THEMES,
     TOOL_GROUPS,
     VOICES,
+    LoadoutSettings,
     Settings,
 )
 from wisp.tools.builtin.lantern import is_vault
-from wisp.ui import theme
+from wisp.ui import theme, themes
 from wisp.ui.settings.base import SettingsPage, hint
 from wisp.ui.theme import ACCENTS
 from wisp.ui.widgets import ToggleSwitch
@@ -64,7 +66,7 @@ class LoadoutPage(SettingsPage):
     title = "Loadout"
     reload_after_apply = True  # Settings → Safety can tick the terminal/input skills
 
-    def __init__(self, registry=None, open_wallpaper=None):
+    def __init__(self, registry=None, open_wallpaper=None, preview=None):
         super().__init__()
         self.registry = registry
         self._open_wallpaper = open_wallpaper  # opens the wallpaper picker (or None)
@@ -77,13 +79,23 @@ class LoadoutPage(SettingsPage):
         voice_box = QGroupBox("Voice")
         voice_form = QFormLayout(voice_box)
         self.voice = QComboBox()
-        self.voice.addItems(VOICES)
-        voice_form.addRow("Gemini voice", self.voice)
+        from wisp.ai import agy
+
+        sapi = agy.list_sapi_voices()
+        self.voice.addItem("System default")
+        for name in sapi:
+            if name not in ("System default",):
+                self.voice.addItem(name)
+        for name in VOICES:
+            if self.voice.findText(name) < 0:
+                self.voice.addItem(name)
+        voice_form.addRow("Voice (Windows TTS)", self.voice)
         layout.addWidget(voice_box)
 
         personality_box = QGroupBox("Personality")
         personality_layout = QVBoxLayout(personality_box)
         self.personality = QComboBox()
+        self.personality.setAccessibleName("Personality")
         for preset in PERSONALITY_PRESETS:
             label = preset.capitalize()
             if PERSONALITIES.get(preset):
@@ -104,7 +116,15 @@ class LoadoutPage(SettingsPage):
 
         look_box = QGroupBox("Appearance")
         look_form = QFormLayout(look_box)
+        self.style = QComboBox()
+        self.style.setObjectName("Style")
+        self.style.setAccessibleName("Style")
+        for key in STYLES:
+            self.style.addItem(themes.LABELS.get(key, key), key)
+        self.style_note = hint("")
         self.theme = QComboBox()
+        self.theme.setObjectName("Mode")
+        self.theme.setAccessibleName("Mode")
         for name in THEMES:
             self.theme.addItem({"system": "Match Windows"}.get(name, name.capitalize()), name)
         accents = QHBoxLayout()
@@ -121,11 +141,35 @@ class LoadoutPage(SettingsPage):
         accents.addStretch(1)
         self.accent = ACCENTS["Violet"]
         self.reduce_motion = ToggleSwitch("Reduce motion")
+        self.reduce_motion.setObjectName("ReduceMotion")
+        self.reduce_motion.setAccessibleName("Reduce motion")
         self.reduce_motion.setToolTip("No animations (Wisp also follows Windows' Animation "
                                       "effects setting)")
-        look_form.addRow("Theme", self.theme)
+        self.reduce_transparency = ToggleSwitch("Reduce transparency")
+        self.reduce_transparency.setObjectName("ReduceTransparency")
+        self.reduce_transparency.setAccessibleName("Reduce transparency")
+        self.reduce_transparency.setToolTip("Solid colours instead of blur and see-through "
+                                            "panels")
+        look_form.addRow("Style", self.style)
+        look_form.addRow("", self.style_note)
+        look_form.addRow("Mode", self.theme)
         look_form.addRow("Accent colour", accents)
         look_form.addRow("", self.reduce_motion)
+        look_form.addRow("", self.reduce_transparency)
+        self._loading = False
+        self._preview = preview  # shows unsaved appearance choices at once (D-063)
+        self._anim_fields: dict = {
+            "animation_preset": "normal",
+            "animation_speed": 100,
+            "animate_windows": True,
+            "animate_tabs": True,
+            "animate_lists_charts": True,
+            "animate_island_springs": True,
+        }
+        for combo in (self.style, self.theme):
+            combo.currentIndexChanged.connect(self._look_changed)
+        for switch in (self.reduce_motion, self.reduce_transparency):
+            switch.toggled.connect(self._look_changed)
         if open_wallpaper is not None:
             wallpaper_row = QHBoxLayout()
             self.wallpaper = QLabel()
@@ -180,6 +224,7 @@ class LoadoutPage(SettingsPage):
         button = QPushButton()
         button.setCheckable(True)
         button.setFixedSize(28, 28)
+        button.setProperty("depth", "none")  # round swatch: no square painted shadow
         button.setToolTip(name)
         button.setAccessibleName(f"{name} accent")
         button.setStyleSheet(
@@ -197,6 +242,64 @@ class LoadoutPage(SettingsPage):
             button.setChecked(button is known)
         self.accent_group.setExclusive(True)
         self.custom_accent.setText("Custom…" if known else f"Custom {self.accent}")
+        self._look_changed()
+
+    def _look(self) -> LoadoutSettings:
+        """The appearance choices on the page (preserving synced animation fields)."""
+        return LoadoutSettings(
+            style=self.style.currentData(),
+            theme=self.theme.currentData(),
+            accent=self.accent,
+            reduce_motion=self.reduce_motion.isChecked(),
+            reduce_transparency=self.reduce_transparency.isChecked(),
+            **self._anim_fields,
+        )
+
+    def sync_look(self, lo: LoadoutSettings) -> None:
+        """Mirror appearance/animation choices from Settings → Appearance without looping."""
+        self._loading = True
+        self.style.setCurrentIndex(max(0, self.style.findData(lo.style)))
+        self.theme.setCurrentIndex(max(0, self.theme.findData(lo.theme)))
+        self._set_accent(lo.accent)
+        self.reduce_motion.setChecked(lo.reduce_motion)
+        self.reduce_transparency.setChecked(lo.reduce_transparency)
+        self._anim_fields = {
+            "animation_preset": lo.animation_preset,
+            "animation_speed": lo.animation_speed,
+            "animate_windows": lo.animate_windows,
+            "animate_tabs": lo.animate_tabs,
+            "animate_lists_charts": lo.animate_lists_charts,
+            "animate_island_springs": lo.animate_island_springs,
+        }
+        self._loading = False
+        preview, self._preview = self._preview, None
+        self._look_changed()
+        self._preview = preview
+
+    def _look_changed(self, *_args) -> None:
+        if getattr(self, "_loading", True):
+            return
+        style = self.style.currentData()
+        dark_only, fixed = style in themes.DARK_ONLY, style in themes.FIXED_ACCENT
+        self.theme.setEnabled(not dark_only)
+        for button in [*self.accent_buttons.values(), self.custom_accent]:
+            button.setEnabled(not fixed)
+        notes = []
+        if dark_only:
+            notes.append(f"{self.style.currentText()} is dark only.")
+        if fixed:
+            notes.append(f"{self.style.currentText()} uses its own colours, not the accent.")
+        self.style_note.setText(" ".join(notes))
+        self.style_note.setVisible(bool(notes))
+        if self.reduce_motion.isChecked():
+            self._anim_fields["animation_preset"] = "off"
+        elif self._anim_fields.get("animation_preset") == "off":
+            self._anim_fields["animation_preset"] = "normal"
+        if self._preview is not None:
+            try:
+                self._preview(self._look(), self)
+            except TypeError:
+                self._preview(self._look())
 
     def _pick_accent(self) -> None:
         color = QColorDialog.getColor(QColor(self.accent), self, "Accent colour")
@@ -235,12 +338,12 @@ class LoadoutPage(SettingsPage):
     def load(self, settings: Settings) -> None:
         self._set_vault(settings.lantern.vault)
         loadout = settings.loadout
+        if self.voice.findText(loadout.voice) < 0 and loadout.voice:
+            self.voice.addItem(loadout.voice)
         self.voice.setCurrentText(loadout.voice)
         self.personality.setCurrentIndex(max(0, self.personality.findData(loadout.personality)))
         self.custom.setPlainText(loadout.custom_personality)
-        self.theme.setCurrentIndex(max(0, self.theme.findData(loadout.theme)))
-        self._set_accent(loadout.accent)
-        self.reduce_motion.setChecked(loadout.reduce_motion)
+        self.sync_look(loadout)
         for group, box in self.skills.items():
             box.setChecked(group in loadout.skills)
         self._sync_custom()
@@ -252,9 +355,13 @@ class LoadoutPage(SettingsPage):
         loadout.voice = self.voice.currentText()
         loadout.personality = self.personality.currentData()
         loadout.custom_personality = self.custom.toPlainText().strip()
+        loadout.style = self.style.currentData()
         loadout.theme = self.theme.currentData()
         loadout.accent = self.accent
         loadout.reduce_motion = self.reduce_motion.isChecked()
+        loadout.reduce_transparency = self.reduce_transparency.isChecked()
+        for field_name, value in self._anim_fields.items():
+            setattr(loadout, field_name, value)
         loadout.skills = [g for g, box in self.skills.items() if box.isChecked()]
         settings.lantern.vault = self.vault_path
 

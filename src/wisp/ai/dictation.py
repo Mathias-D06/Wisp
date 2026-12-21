@@ -1,11 +1,8 @@
-"""Dictation clean-up: recorded speech → only the text the speaker meant to write.
+"""Dictation clean-up via Antigravity CLI (``agy``) — D-064.
 
-Uses ``client.models.generate_content`` (documented as fully supported; stateless, so audio is
-not stored as an Interaction) with inline WAV (``types.Part.from_bytes``; audio/wav is a
-documented input type, 32 tokens per second) and ``thinking_level="low"`` for latency
-(ai.google.dev/gemini-api/docs/thinking: gemini-3.8-flash supports low/medium/high).
-Busy answers (429, 503) are retried with backoff and jitter like Screen Assist's
-(``wisp.ai.retry``, D-057); ``on_busy`` lets the HUD say so.
+Writes recorded speech to a temporary WAV file inside a per-call directory, runs ``agy -p`` with
+``--add-dir`` pointing at that directory, retries once when busy/rate-limited, and cleans up the
+temporary file immediately afterwards.
 """
 
 from __future__ import annotations
@@ -13,9 +10,12 @@ from __future__ import annotations
 import io
 import logging
 import re
+import tempfile
 import wave
 from collections.abc import Callable
+from pathlib import Path
 
+from wisp.ai import agy, retry
 from wisp.audio import INPUT_RATE
 
 log = logging.getLogger(__name__)
@@ -72,31 +72,40 @@ def system_prompt(language: str) -> str:
     return SYSTEM_PROMPT.format(language_rule=rule)
 
 
-def transcribe(api_key: str, model: str, pcm: bytes, language: str,
-               on_busy: Callable[[str], None] | None = None, make_client=None) -> str:
-    """``make_client(key, http_options=…)``: a ``genai.Client`` (tests: the loopback)."""
-    from google.genai import errors, types
-
-    from wisp.ai import retry
-    from wisp.ai.gemini import make_client as default_client
-
-    client = (make_client or default_client)(api_key, http_options=retry.http_options(on_busy))
-    audio = types.Part.from_bytes(data=pcm_to_wav(pcm), mime_type="audio/wav")
-    config = types.GenerateContentConfig(
-        system_instruction=system_prompt(language),
-        thinking_config=types.ThinkingConfig(thinking_level=types.ThinkingLevel.LOW),
-    )
-    contents = [audio, "Write down this dictation."]
-    with client:
+def transcribe(model: str, pcm: bytes, language: str,
+               on_busy: Callable[[str], None] | None = None,
+               runner: agy.Runner | None = None) -> str:
+    """Transcribe ``pcm`` audio via ``agy`` using ``model`` and return cleaned text."""
+    with tempfile.TemporaryDirectory(prefix="wisp-dict-") as temp_name:
+        temp_dir = Path(temp_name)
+        wav_path = temp_dir / "speech.wav"
+        wav_path.write_bytes(pcm_to_wav(pcm))
+        prompt = (
+            f"{system_prompt(language)}\n\n"
+            f"Read the audio file at {wav_path} and output ONLY the cleaned dictated text, "
+            "nothing else."
+        )
         try:
-            response = client.models.generate_content(model=model, contents=contents,
-                                                      config=config)
-        except errors.ClientError as exc:
-            if exc.code == 400 and "thinking" in (exc.message or "").lower():
-                log.info("Model rejects thinking_level; retrying without it")
-                config.thinking_config = None
-                response = client.models.generate_content(model=model, contents=contents,
-                                                          config=config)
-            else:
+            result = agy.run_prompt(
+                prompt,
+                model=model,
+                effort="low",
+                add_dirs=[temp_dir],
+                timeout_s=60,
+                runner=runner,
+            )
+        except Exception as exc:
+            if not agy.is_busy(exc):
                 raise
-    return clean_output(response.text)
+            log.warning("Dictation model %s is busy; retrying once", model)
+            if on_busy is not None:
+                on_busy(retry.busy_text(1, 2))
+            result = agy.run_prompt(
+                prompt,
+                model=model,
+                effort="low",
+                add_dirs=[temp_dir],
+                timeout_s=60,
+                runner=runner,
+            )
+    return clean_output(result.text)

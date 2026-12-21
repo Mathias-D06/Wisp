@@ -24,6 +24,7 @@ DWMWA_SYSTEMBACKDROP_TYPE = 38
 DWMWCP_ROUND = 2
 DWMSBT_NONE = 1
 DWMSBT_MAINWINDOW = 2
+DWMSBT_TRANSIENTWINDOW = 3
 BUILD_ROUNDED = 22000
 BUILD_BACKDROP = 22621
 
@@ -49,17 +50,40 @@ def _set(hwnd: int, attribute: int, value: int) -> bool:
     return result == 0
 
 
-def style_window(hwnd: int, dark: bool, backdrop: bool = True) -> dict[str, bool]:
-    """Apply dark title bar, rounded corners and Mica where the build supports them."""
+def style_window(hwnd: int, dark: bool, backdrop: bool = True,
+                 acrylic: bool = False) -> dict[str, bool]:
+    """Apply dark title bar, rounded corners and Mica/Acrylic where the build supports them."""
     build = windows_build()
     applied = {"dark_title": False, "rounded": False, "mica": False}
     if build >= BUILD_ROUNDED:
         applied["dark_title"] = _set(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, int(dark))
         applied["rounded"] = _set(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND)
     if build >= BUILD_BACKDROP:
-        applied["mica"] = _set(hwnd, DWMWA_SYSTEMBACKDROP_TYPE,
-                               DWMSBT_MAINWINDOW if backdrop else DWMSBT_NONE)
+        kind = (DWMSBT_TRANSIENTWINDOW if (backdrop and acrylic)
+                else (DWMSBT_MAINWINDOW if backdrop else DWMSBT_NONE))
+        applied["mica"] = _set(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, kind)
     return applied
+
+
+DWMWA_CAPTION_COLOR = 35  # COLORREF, build 22000+
+DWMWA_TEXT_COLOR = 36
+DWMWA_COLOR_DEFAULT = 0xFFFFFFFF  # "reset the window back to using the system's default"
+
+
+def colorref(color: str) -> int:
+    """COLORREF (0x00BBGGRR) from ``#rrggbb``."""
+    value = color.lstrip("#")
+    r, g, b = int(value[0:2], 16), int(value[2:4], 16), int(value[4:6], 16)
+    return r | (g << 8) | (b << 16)
+
+
+def set_caption(hwnd: int, caption: str | None, text: str | None) -> bool:
+    """Colour the title bar and its text (D-063); None restores Windows' own colours.
+    Windows 10 has no such attribute and keeps its title bar."""
+    if windows_build() < BUILD_ROUNDED:
+        return False
+    ok = _set(hwnd, DWMWA_CAPTION_COLOR, colorref(caption) if caption else DWMWA_COLOR_DEFAULT)
+    return _set(hwnd, DWMWA_TEXT_COLOR, colorref(text) if text else DWMWA_COLOR_DEFAULT) and ok
 
 
 class MARGINS(ctypes.Structure):

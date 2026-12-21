@@ -6,16 +6,17 @@ import logging
 import os
 import sys
 import threading
+import time
 from datetime import datetime
 
 from PySide6.QtCore import QObject, QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
 
-from wisp import paths, startup
+from wisp import paths, startup, testmode
+from wisp.ai import agy, retry
 from wisp.ai import dictation as dictation_ai
-from wisp.ai import retry
 from wisp.ai.dictation import pcm_to_wav
-from wisp.assist.client import GeminiAssistModel
+from wisp.assist.client import AgyAssistModel
 from wisp.assist.engine import AssistEngine, Capturer, WatchCheck, real_window_system
 from wisp.assist.privacy import Blocklist
 from wisp.assist.service import ScreenAssist, Watcher
@@ -35,9 +36,8 @@ from wisp.gcal.service import CalendarService
 from wisp.gcal.store import CalendarStore
 from wisp.hotkeys.manager import HotkeyManager
 from wisp.keystore import KeyStore, SecretJson
-from wisp.live.config import build_live_config, is_extended_thinking, system_instruction
-from wisp.live.connector import GenaiConnector
-from wisp.live.session import LiveSessionManager
+from wisp.live.agy_session import AgySessionManager
+from wisp.live.config import agy_system_prompt
 from wisp.logging_setup import configure as configure_logging
 from wisp.loop import LoopThread
 from wisp.phone.service import PhoneLink
@@ -79,7 +79,7 @@ from wisp.tools.confirm import ConfirmationManager
 from wisp.tools.dispatcher import Dispatcher
 from wisp.tools.registry import ToolRegistry
 from wisp.tools.safety import SafetyPolicy, TaintTracker
-from wisp.ui import motion, theme
+from wisp.ui import fonts, motion, theme
 from wisp.ui.bridge import UiInvoker
 from wisp.ui.bubble import AnswerBubble
 from wisp.ui.confirm_card import ConfirmCard
@@ -102,6 +102,7 @@ from wisp.ui.island.stats_tab import StatsTab
 from wisp.ui.island.today_tab import TodayTab
 from wisp.ui.settings.accounts_page import AccountsPage
 from wisp.ui.settings.action_log_page import ActionLogPage
+from wisp.ui.settings.appearance_page import AppearancePage
 from wisp.ui.settings.assist_page import AssistPage
 from wisp.ui.settings.dialog import SettingsDialog
 from wisp.ui.settings.discreet_page import DiscreetPage
@@ -111,6 +112,7 @@ from wisp.ui.settings.loadout_page import LoadoutPage
 from wisp.ui.settings.memories_page import MemoriesPage
 from wisp.ui.settings.routines_page import RoutinesPage
 from wisp.ui.settings.safety_page import SafetyPage
+from wisp.ui.themes import surface
 from wisp.ui.tray import Tray
 from wisp.ui.wallpaper_picker import WallpaperDialog
 from wisp.voice import VoiceController, VoiceSignals, make_callbacks
@@ -119,22 +121,26 @@ from wisp.winapi import windows as win
 
 log = logging.getLogger(__name__)
 FILES_TAB = "Files & Share"
+STARTED = time.perf_counter()  # this module loads as Wisp starts: the start-up time's origin
 
 RECONNECT_FIELDS = ("voice", "personality", "custom_personality", "skills")
 
 
 class WispApp(QObject):
-    def __init__(self, qt_app: QApplication, background: bool):
+    def __init__(self, qt_app: QApplication, background: bool,
+                 theme_override: tuple[str | None, str | None] = (None, None)):
         super().__init__()
         self.qt_app = qt_app
         self.background = background
+        self.theme_override = theme_override  # --theme / --mode: this run only, never saved
         self.keystore = KeyStore(paths.secrets_file())
         self.redactor = configure_logging(paths.log_dir(), self.keystore.get)
-        log.info("Wisp starting (frozen=%s)", paths.is_frozen())
+        log.info("Wisp starting (frozen=%s, test mode=%s)", paths.is_frozen(), testmode.ACTIVE)
         self.settings_store = SettingsStore(paths.settings_file())
         self.db = Database(paths.database_file())
         settings = self.settings_store.get()
         self._last_settings = settings
+        fonts.load()
         self._apply_theme(settings)
         self.ui = UiInvoker()
         self.tray = Tray(settings.loadout.accent)
@@ -190,19 +196,22 @@ class WispApp(QObject):
             self.mic.set_muted(True)
         self.player = Player(lambda: peek().audio.output_device)
         self.voice_signals = VoiceSignals()
-        self.live = LiveSessionManager(
+        self.live = AgySessionManager(
             self.loop.loop,
-            GenaiConnector(self.keystore.get, lambda: peek().ai.live_model),
-            self._live_config,
-            self.dispatcher,
-            make_callbacks(self.voice_signals, self.player, self.confirmations.on_user_utterance,
-                           mic_notice=lambda: mic_check.silence_notice(
-                               self.mic.device_label, mic_check.privacy_states())),
-            has_key=self.keystore.has_key,
+            has_cli=agy.is_available,
+            model=lambda: peek().ai.live_model,
+            prompt_factory=self._live_prompt,
+            dispatcher=self.dispatcher,
+            callbacks=make_callbacks(
+                self.voice_signals, self.player, self.confirmations.on_user_utterance,
+                mic_notice=lambda: mic_check.silence_notice(
+                    self.mic.device_label, mic_check.privacy_states())),
             idle_timeout_s=lambda: peek().ai.idle_timeout_min * 60,
-            always_listening=lambda: self.voice.always_listening,  # off in Discreet mode
-            is_playing=self.player.is_playing,
-            extended_thinking=lambda: is_extended_thinking(peek().ai.live_model),
+            always_listening=lambda: self.voice.always_listening,
+            voice_name=lambda: peek().loadout.voice,
+            speak_replies=lambda: not self.player.muted,
+            resample=lambda pcm, rate: (pcm if rate == OUTPUT_RATE
+                                        else Resampler(rate, OUTPUT_RATE).process(pcm)),
             debug_audio=DebugAudioRecorder(lambda: peek().audio.save_debug_audio),
         )
         self.dispatcher.set_model_notifier(self.live.send_text)
@@ -231,7 +240,7 @@ class WispApp(QObject):
         self.dictation = DictationController(self._dictation_deps(), self.mic, self.feedback,
                                              self.services.stats, self.notify)
         self.circle = CircleController(self.voice, self.live, self.mic, self.feedback,
-                                       self.island_bubble, self.keystore.has_key,
+                                       self.island_bubble, agy.is_available,
                                        lambda: peek().loadout.accent)
 
         self.confirm_card = ConfirmCard(self.confirmations)
@@ -265,13 +274,18 @@ class WispApp(QObject):
                                  self.background, palette, share=self._share_files)),
             ("Power", PowerTab(self.background, palette, services.action_log)),
         ]
-        self.island = Island(self.voice, settings.loadout.accent, self.keystore.has_key,
+        self.island = Island(self.voice, settings.loadout.accent, agy.is_available,
                              lambda action: self.media.command(action), tabs,
                              meter=OutputMeter())
         self.island.configure(settings.general.island_monitor,
                               settings.general.island_hide_when_idle,
                               settings.general.island_hide_after_s,
-                              settings.general.island_keep_for_music)
+                              settings.general.island_keep_for_music,
+                              settings.general.island_position,
+                              settings.general.island_top_offset)
+        self.island.position_changed.connect(
+            lambda pos: self.settings_store.update(
+                lambda s: setattr(s.general, "island_position", pos)))
         self.island.settings_requested.connect(lambda page: self.open_settings(page or None))
         self.island.console_requested.connect(self.console.open)
         self.island.quit_requested.connect(self.quit)
@@ -330,12 +344,12 @@ class WispApp(QObject):
                 lines.append(f"{'✓' if ok else '✗'} {label}"
                              + ("" if ok else f" — {result.get('error', 'failed')}"))
             else:
-                ok = self.keystore.has_key()
+                ok = agy.is_available()
                 if ok:
                     self.live.send_text(f"[Wisp notice] Scheduled task '{task.title}': "
                                         f"{step['prompt']}")
                 lines.append(f"{'✓' if ok else '✗'} asked Wisp: {step['prompt'][:80]}"
-                             + ("" if ok else " — needs an API key"))
+                             + ("" if ok else " — needs Antigravity CLI (agy)"))
             all_ok = all_ok and ok
         self.services.stats.record("routine")
         return all_ok, "\n".join(lines)
@@ -372,9 +386,8 @@ class WispApp(QObject):
                          winput.VK_LSHIFT, winput.VK_RSHIFT, winput.VK_LMENU, winput.VK_RMENU)
         return DictationDeps(
             transcribe=lambda pcm, on_busy: dictation_ai.transcribe(
-                self.keystore.get() or "", peek().ai.text_model, pcm, peek().ai.language,
-                on_busy),
-            has_key=self.keystore.has_key,
+                peek().ai.dictation_model, pcm, peek().ai.language, on_busy),
+            has_key=agy.is_available,
             snapshot=lambda: clipboard.snapshot(owner),
             set_text=lambda text: clipboard.set_text(text, owner),
             restore=lambda snap: clipboard.restore(snap, owner),
@@ -390,13 +403,12 @@ class WispApp(QObject):
             mic_silence=self._mic_silence,
         )
 
-    def _live_config(self, handle: str | None):
+    def _live_prompt(self) -> str:
         settings = self.settings_store.get()
         facts = (self.services.memory.session_facts()
                  if "memory" in settings.loadout.skills else [])
-        instruction = system_instruction(settings, facts, datetime.now().astimezone())
-        return build_live_config(settings, self.registry.declarations(settings), instruction,
-                                 handle)
+        return agy_system_prompt(settings, self.registry.declarations(settings), facts,
+                                 datetime.now().astimezone())
 
     # ----- lifecycle -------------------------------------------------------------------------
     def start(self) -> None:
@@ -424,9 +436,18 @@ class WispApp(QObject):
         error = self.hotkeys.start()
         if error:
             self.notify("Hotkeys unavailable", f"Wisp could not install its keyboard hook: {error}")
-        if not self.keystore.has_key():
-            self.notify("Wisp is running",
-                        "Add your Gemini API key in Settings to use voice and AI features.")
+        if testmode.ACTIVE:  # made-up data and the test controls instead of the key prompt
+            from wisp.testmode import fixtures
+            from wisp.testmode.controls import TestControls
+
+            testmode.install_ui(self.qt_app)
+            fixtures.fill(self)
+            self.test_controls = TestControls(self)
+            self.test_controls.open()
+            log.info("Startup ready in %.0f ms", (time.perf_counter() - STARTED) * 1000)
+            return
+        if not agy.is_available():
+            self.notify("Wisp is running", agy.NO_AGY_MESSAGE)
             if not self.background:
                 self.open_settings("General")
         elif not self.background:
@@ -452,9 +473,8 @@ class WispApp(QObject):
                             save_debug=lambda jpeg, label: (save_jpeg(label, jpeg)
                                                             if peek().audio.save_debug_audio
                                                             else None))
-        model = GeminiAssistModel(lambda: self.keystore.get() or "", lambda: peek().ai.text_model,
-                                  lambda: peek().ai.tts_model,
-                                  fallback_model=lambda: peek().ai.fallback_text_model)
+        model = AgyAssistModel(lambda: peek().ai.text_model,
+                               fallback_model=lambda: peek().ai.fallback_text_model)
 
         def usage(feature: str, reply) -> None:
             self.usage.record(feature, reply.model or peek().ai.text_model,
@@ -462,7 +482,7 @@ class WispApp(QObject):
 
         engine = AssistEngine(model, capturer, lambda: peek().ai.language, on_usage=usage)
         self.assist = ScreenAssist(
-            engine, self.mic, self.player, peek, self.keystore.has_key,
+            engine, self.mic, self.player, peek, agy.is_available,
             voice_name=lambda: peek().loadout.voice, speak_allowed=self._speak_answers,
             paste=self._paste_text, to_wav=pcm_to_wav, has_speech=has_speech,
             resample=lambda pcm, rate: (pcm if rate == OUTPUT_RATE
@@ -473,7 +493,7 @@ class WispApp(QObject):
         check = WatchCheck(model, capturer, lambda: peek().screen_assist.watch_comment_gap_s,
                            on_usage=usage)
         self.watcher = Watcher(check, peek, lambda: self.usage.record(
-            "watch", peek().ai.text_model, skipped=True), self.keystore.has_key)
+            "watch", peek().ai.text_model, skipped=True), agy.is_available)
         self.services.assist, self.services.watcher = self.assist, self.watcher
 
     def _log_capture(self, entry: dict) -> None:
@@ -683,11 +703,13 @@ class WispApp(QObject):
 
     def settings_pages(self) -> list:
         return [
-            GeneralPage(self.settings_store, self.keystore, uninstall_app=self._uninstall),
+            GeneralPage(self.settings_store, uninstall_app=self._uninstall),
+            AppearancePage(open_wallpaper=self._open_wallpaper, preview=self.preview_look),
             AccountsPage(self.calendar),
             AssistPage(),
             DiscreetPage(),
-            LoadoutPage(self.registry, open_wallpaper=self._open_wallpaper),
+            LoadoutPage(self.registry, open_wallpaper=self._open_wallpaper,
+                        preview=self.preview_look),
             HotkeysAudioPage(self.mic),
             SafetyPage(self.registry),  # after Loadout: it may tick the terminal/input skills
             MemoriesPage(self.services.memory),
@@ -709,6 +731,8 @@ class WispApp(QObject):
     def open_settings(self, page: str | None = None) -> None:
         if self._settings_dialog is None:
             self._settings_dialog = SettingsDialog(self.settings_store, self.settings_pages())
+            # a previewed look that was never saved goes back on Cancel or close
+            self._settings_dialog.rejected.connect(self.restore_look)
         self._settings_dialog.open_page(page)
 
     def _on_hotkey(self, name: str, kind: str) -> None:
@@ -726,14 +750,58 @@ class WispApp(QObject):
         elif name == "escape":
             self.island.escape()
 
-    def _apply_theme(self, settings: Settings) -> None:
-        """One place applies the design tokens: palette, stylesheet, base font, motion."""
-        motion.configure(settings.loadout.reduce_motion)
-        palette = theme.palette(settings.loadout.theme, settings.loadout.accent)
-        self.qt_app.setFont(theme.app_font())  # in points: Qt widgets copy its point size
-        self.qt_app.setStyleSheet(theme.stylesheet(palette))
-        self.qt_app.setWindowIcon(orb_icon(palette.accent))  # title bars and the taskbar
-        theme.set_current(palette)
+    def _apply_theme(self, settings: Settings, loadout=None) -> None:
+        """One place applies the design tokens: style, palette, stylesheet, base font, motion
+        (D-063). ``loadout`` previews unsaved choices (Settings → Loadout); ``--theme`` and
+        ``--mode`` override the saved style and mode for this run."""
+        started = time.perf_counter()
+        lo = loadout or settings.loadout
+        style, mode = self.theme_override
+        style, mode = style or lo.style, mode or lo.theme
+        motion.configure(
+            lo.reduce_motion,
+            preset=lo.animation_preset,
+            speed_pct=lo.animation_speed,
+            windows=lo.animate_windows,
+            tabs=lo.animate_tabs,
+            lists_charts=lo.animate_lists_charts,
+            island_springs=lo.animate_island_springs,
+        )
+        t = theme.tokens(style, mode, lo.accent, lo.reduce_transparency)
+        self.qt_app.setFont(theme.app_font(t=t))  # in points: Qt widgets copy its point size
+        self.qt_app.setStyleSheet(theme.stylesheet(t.palette, t))
+        surface.install(t)
+        self.qt_app.setWindowIcon(orb_icon(t.palette.accent))  # title bars and the taskbar
+        theme.set_current(t.palette, t)
+        if hasattr(self, "confirm_card"):  # not yet built on the first call
+            self.confirm_card.apply_palette(t.palette.surface, t.palette.border)
+            self.island_bubble.apply_palette(t.palette.surface, t.palette.border)
+            self.tray.set_accent(lo.accent)
+            self.console.set_accent(lo.accent)
+            self.island.set_accent(lo.accent)
+            self.hud.accent = lo.accent
+        log.info("Style %s (%s, %s) applied in %.0f ms", t.style, mode,
+                 "dark" if t.palette.dark else "light", (time.perf_counter() - started) * 1000)
+
+    def preview_look(self, loadout, source=None) -> None:
+        """Settings → Appearance / Loadout: preview unsaved choices and mirror across pages."""
+        self._apply_theme(self.settings_store.peek(), loadout)
+        if self._settings_dialog is not None:
+            for page in self._settings_dialog._pages:
+                if page is not source and hasattr(page, "sync_look"):
+                    page.sync_look(loadout)
+
+    def restore_look(self) -> None:
+        self._apply_theme(self.settings_store.peek())
+
+    def choose_look(self, **changes) -> None:
+        """Save appearance choices (the test controls); clears ``--theme``/``--mode``."""
+        if "style" in changes:
+            self.theme_override = (None, self.theme_override[1])
+        if "mode" in changes:
+            self.theme_override = (self.theme_override[0], None)
+            changes["theme"] = changes.pop("mode")
+        self.settings_store.update(lambda s: [setattr(s.loadout, k, v) for k, v in changes.items()])
 
     def _on_key_changed(self, has_key: bool) -> None:
         self.island.update_key_prompt()
@@ -745,14 +813,12 @@ class WispApp(QObject):
     def _on_settings_changed(self, settings: Settings) -> None:
         previous, self._last_settings = self._last_settings, settings
         self._apply_theme(settings)
-        self.tray.set_accent(settings.loadout.accent)
-        self.console.set_accent(settings.loadout.accent)
-        palette = theme.palette(settings.loadout.theme, settings.loadout.accent)
-        self.island.set_accent(settings.loadout.accent)
         self.island.configure(settings.general.island_monitor,
                               settings.general.island_hide_when_idle,
                               settings.general.island_hide_after_s,
-                              settings.general.island_keep_for_music)
+                              settings.general.island_keep_for_music,
+                              settings.general.island_position,
+                              settings.general.island_top_offset)
         if settings.discreet.enabled != previous.discreet.enabled:
             self.discreet.set_enabled(settings.discreet.enabled, "settings")
         elif self.discreet.active and settings.discreet != previous.discreet:
@@ -762,9 +828,6 @@ class WispApp(QObject):
         if not settings.general.show_island:
             self.phone.stop()  # its QR code and indicator live in the island
         self.island.panel.sync_toggles(settings.audio.mic_muted, settings.audio.always_listening)
-        self.confirm_card.apply_palette(palette.surface, palette.border)
-        self.island_bubble.apply_palette(palette.surface, palette.border)
-        self.hud.accent = settings.loadout.accent
         self.hotkeys.apply(settings)
         self.talk_action.setText(f"Talk ({self.hotkeys.display('push_to_talk')})")
         self.mute_action.blockSignals(True)
@@ -792,15 +855,39 @@ class WispApp(QObject):
             self.notify("Wisp", f"Could not change the start-up setting: {exc}")
 
 
+def flag_value(argv: list[str], flag: str) -> str | None:
+    """The word after ``flag`` in ``argv`` (``--theme glass``), or None."""
+    if flag in argv:
+        index = argv.index(flag)
+        if index + 1 < len(argv) and not argv[index + 1].startswith("--"):
+            return argv[index + 1]
+    return None
+
+
+def theme_override(argv: list[str]) -> tuple[str | None, str | None]:
+    """``--theme <style>`` and ``--mode dark|light|system`` for this run (D-063); an unknown
+    value is ignored (and logged once logging is up)."""
+    from wisp.settings import STYLES, THEMES
+
+    style, mode = flag_value(argv, "--theme"), flag_value(argv, "--mode")
+    return (style if style in STYLES else None), (mode if mode in THEMES else None)
+
+
 def run(argv: list[str]) -> int:
-    instance = SingleInstance()
+    test_mode = "--test-mode" in argv
+    if test_mode:
+        testmode.activate(fresh="--fresh" in argv)
+    instance = SingleInstance(testmode.MUTEX_NAME) if test_mode else SingleInstance()
     qt_app = QApplication(argv)
     qt_app.setApplicationName(paths.APP_NAME)
     qt_app.setQuitOnLastWindowClosed(False)
     if instance.already_running:
         QMessageBox.information(None, "Wisp", "Wisp is already running. Look for it in the tray.")
         return 0
-    app = WispApp(qt_app, background="--background" in argv)
+    override = theme_override(argv)
+    app = WispApp(qt_app, background="--background" in argv, theme_override=override)
+    if flag_value(argv, "--theme") and override[0] is None:
+        log.warning("Unknown --theme %r; using the saved style", flag_value(argv, "--theme"))
     app.start()
     code = qt_app.exec()
     instance.release()

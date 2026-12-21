@@ -61,7 +61,7 @@ def usage_text(usage: dict, prices_checked: str) -> str:
     tokens = sum(u.input_tokens + u.output_tokens for u in usage.values())
     costs = [u.cost for u in usage.values()]
     if any(c is None for c in costs):
-        money = "cost unknown for this model"
+        money = "included in your Antigravity CLI plan"
     else:
         money = f"≈ ${sum(costs):.3f} at Google's prices of {prices_checked}"
     tokens_text = f"{tokens / 1000:.1f}k" if tokens >= 1000 else str(tokens)
@@ -86,6 +86,7 @@ class StatsTab(QWidget):
         layout.addLayout(cards)
         layout.addWidget(section("Last 7 days"))
         self.chart_metric = QComboBox()
+        self.chart_metric.setAccessibleName("Chart")
         self.chart_metric.addItem("Words dictated", "words")
         self.chart_metric.addItem("Commands run", "commands")
         self.chart_metric.currentIndexChanged.connect(lambda _i: self.refresh())
@@ -96,7 +97,7 @@ class StatsTab(QWidget):
         self.note.setObjectName("Hint")
         self.note.setWordWrap(True)
         layout.addWidget(self.note)
-        layout.addWidget(section("Gemini use today"))
+        layout.addWidget(section("AI use today"))
         self.usage_label = QLabel()
         self.usage_label.setObjectName("Hint")
         self.usage_label.setWordWrap(True)

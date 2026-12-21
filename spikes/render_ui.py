@@ -1,10 +1,11 @@
 """Dev helper: render Wisp windows offscreen to PNG files for visual review.
 
-Run: .venv\\Scripts\\python spikes\\render_ui.py [--out DIR] [--docs] [name ...]
-Images go to spikes/out/ (or DIR). Uses a temporary data folder so real settings are untouched.
-The Calendar and Files & Share tabs show made-up data (spikes/sample_calendar.py,
-spikes/sample_files.py), never this PC's own calendar, files or apps.
-``--dpr 1.25`` renders at exactly 125 % display scaling (relative to this PC's own).
+Run: .venv\\Scripts\\python spikes\\render_ui.py [--out DIR] [--docs] [--theme STYLE]
+     [--mode dark|light] [--reduce-transparency] [name ...]
+Images go to spikes/out/ (or DIR). Runs in test mode (wisp.testmode) with a temporary data
+folder: made-up to-dos, routines, calendar, files and controls, never this PC's own data, and
+nothing on the PC changes. ``--theme``/``--mode`` pick the style (D-063); ``voices`` renders the
+six voice states side by side. ``--dpr 1.25`` renders at exactly 125 % display scaling.
 """
 
 from __future__ import annotations
@@ -27,52 +28,38 @@ if "--dpr" in sys.argv:
     os.environ["QT_SCALE_FACTOR"] = f"{_target / _system:.4f}"
     del sys.argv[sys.argv.index("--dpr"):sys.argv.index("--dpr") + 2]
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication
+from wisp import testmode
+
+testmode.activate(data_dir=Path(os.environ["WISP_DATA_DIR"]))
+
+from PySide6.QtCore import QRectF, Qt  # noqa: E402
+from PySide6.QtGui import QPainter, QPixmap  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
 
 OUT = Path(__file__).parent / "out"
 DOCS = False
-PERSONAL_TABS: tuple[str, ...] = ()  # every tab shows made-up data
+OVERRIDE: tuple[str | None, str | None] = (None, None)
+REDUCE_TRANSPARENCY = False
 
 
-def _sample_data(wisp_app) -> None:
-    """Fill a throwaway data folder with realistic items for screenshots."""
-    from datetime import datetime, timedelta
+def _wisp(app: QApplication):
+    from wisp.app import WispApp
+    from wisp.testmode import fixtures
 
-    from wisp.scheduling.spec import Schedule
-
-    services = wisp_app.services
-    now = datetime.now().astimezone()
-    services.scheduler.start()
-    tasks = [
-        ("Morning apps", Schedule(repeat="weekdays", time="09:00"),
-         [{"tool": "open_app", "args": {"name": "Unity Hub"}},
-          {"tool": "open_app", "args": {"name": "Spotify"}}]),
-        ("Gift wrap search", Schedule(repeat="none", at=(now + timedelta(days=29)).replace(
-            hour=11, minute=0).isoformat(timespec="minutes")),
-         [{"tool": "web_search", "args": {"query": "gift wraps", "site": "amazon"}}]),
-        ("Weekly review", Schedule(repeat="weekly", time="17:30", days=["fri"]),
-         [{"prompt": "Summarise my open to-dos"}]),
-    ]
-    for title, schedule, steps in tasks:
-        services.scheduler.schedule(services.tasks.add(title, schedule, steps))
-    services.todos.add("Call the dentist", due_at=now.replace(hour=15, minute=0))
-    services.todos.add("Buy gift wrap")
-    services.todos.add("Send invoice to Ana", due_at=now + timedelta(days=1))
-    services.memory.add("My sister Hana's birthday is 3 May", pinned=True)
-    services.memory.add("I work from home on Fridays")
-    services.memory.add("I prefer metric units and 24-hour times")
+    wisp_app = WispApp(app, background=True, theme_override=OVERRIDE)
+    if REDUCE_TRANSPARENCY:
+        wisp_app.choose_look(reduce_transparency=True)
+    wisp_app.services.scheduler.start()
+    fixtures.fill(wisp_app, media=False)
+    return wisp_app
 
 
 def render_settings(app: QApplication) -> None:
     from wisp import paths
-    from wisp.app import WispApp
+    from wisp.ui.settings.dialog import SettingsDialog
 
-    wisp_app = WispApp(app, background=True)
-    _sample_data(wisp_app)
+    wisp_app = _wisp(app)
     for page in wisp_app.settings_pages():
-        from wisp.ui.settings.dialog import SettingsDialog
-
         dialog = SettingsDialog(wisp_app.settings_store, [page])
         dialog.resize(780, 640)
         dialog.open_page(page.title)
@@ -83,10 +70,9 @@ def render_settings(app: QApplication) -> None:
 
 
 def render_console(app: QApplication) -> None:
-    from wisp.app import WispApp
     from wisp.tools.base import Origin
 
-    wisp_app = WispApp(app, background=True)
+    wisp_app = _wisp(app)
     console = wisp_app.console
     console.add("user", "Open Spotify and play something chill", True)
     console.add("model", "Opening Spotify now. Want me to search for a lofi playlist?", True)
@@ -107,7 +93,7 @@ def render_console(app: QApplication) -> None:
 
 def render_circle(app: QApplication) -> None:
     from PySide6.QtCore import QPointF, QRect
-    from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPixmap
+    from PySide6.QtGui import QColor, QLinearGradient
 
     from wisp.ui.bubble import AnswerBubble
     from wisp.ui.overlay import CircleOverlay
@@ -150,47 +136,63 @@ def _pump(app: QApplication, seconds: float) -> None:
 
 
 def render_island(app: QApplication) -> None:
-    from wisp.app import WispApp
     from wisp.system.media import MediaState
+    from wisp.testmode.fixtures import SONG
 
-    wisp_app = WispApp(app, background=True)
-    _sample_data(wisp_app)
-    services = wisp_app.services
-    services.clipboard.add_text("Meeting notes: launch review moved to Thursday 3pm")
-    services.clipboard.add_text("https://example.org/quarterly-report")
-    services.stats.record("dictation", words=180, seconds=60)
-    services.stats.record("command")
-    services.stats.record("routine")
-    import sample_calendar
-    import sample_files
-
-    sample_calendar.fill(wisp_app.calendar)
-    sample_files.install(wisp_app)
+    wisp_app = _wisp(app)
     island = wisp_app.island
     island._poll.stop()  # no full-screen checks against the real desktop
     for widget in (island, island.shadow):  # never on screen: no pointer can hover it
         widget.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
     island.enabled = True
     island.show()
-    island.show_media(MediaState(True, "Weightless", "Marconi Union", "Spotify", True, 95, 480))
+    title, artist, player = SONG
+    island.show_media(MediaState(True, title, artist, player, True, 95, 480))
     _pump(app, 0.3)
     island.grab().save(str(OUT / "island_collapsed.png"))
     island.expand()
     for index, (name, _widget) in enumerate(island.panel.tabs):
-        if DOCS and name in PERSONAL_TABS:
-            continue
         island.panel.show_tab(index)
         _pump(app, 2.0 if name in ("Controls", "Files & Share") else 0.4)
         island.grab().save(str(OUT / f"island_{name.lower()}.png"))
     wisp_app.quit()
 
 
+def render_voices(app: QApplication) -> None:
+    """The six voice states, each as the console orb (big) and the island pill, in one strip."""
+    from wisp.testmode.controls import STATES
+    from wisp.ui import theme
+    from wisp.ui.orb import orb_look, paint_orb, state_color
+
+    wisp_app = _wisp(app)
+    p = theme.current()
+    cell, size = 150, 96
+    strip = QPixmap(cell * len(STATES), cell + 30)
+    strip.fill(theme.qcolor(theme.solid(p.bg, p.bg)))
+    painter = QPainter(strip)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    for index, state in enumerate(STATES):
+        level = 0.7 if state in ("listening", "speaking") else 0.0
+        glow, scale = orb_look(state, 1.0, level, True)
+        painter.save()
+        painter.translate(index * cell + (cell - size) / 2, 14)
+        paint_orb(painter, size, state_color(state, p.accent, p), glow, scale, state, 1.0, level)
+        painter.restore()
+        painter.setPen(theme.qcolor(p.text))
+        painter.setFont(theme.ui_font(theme.BODY))
+        painter.drawText(QRectF(index * cell, cell - 10, cell, 30),
+                         Qt.AlignmentFlag.AlignCenter, state.capitalize())
+    painter.end()
+    strip.save(str(OUT / "voice_states.png"))
+    wisp_app.quit()
+
+
 RENDERERS = {"settings": render_settings, "console": render_console, "circle": render_circle,
-             "island": render_island}
+             "island": render_island, "voices": render_voices}
 
 
 def main() -> None:
-    global OUT, DOCS
+    global OUT, DOCS, OVERRIDE, REDUCE_TRANSPARENCY
     args = sys.argv[1:]
     if "--out" in args:
         index = args.index("--out")
@@ -199,6 +201,16 @@ def main() -> None:
     if "--docs" in args:
         DOCS = True
         args.remove("--docs")
+    if "--reduce-transparency" in args:
+        REDUCE_TRANSPARENCY = True
+        args.remove("--reduce-transparency")
+    from wisp.app import theme_override
+
+    OVERRIDE = theme_override(args)
+    for flag in ("--theme", "--mode"):
+        if flag in args:
+            index = args.index(flag)
+            del args[index:index + 2]
     OUT.mkdir(parents=True, exist_ok=True)
     app = QApplication(sys.argv[:1])
     from wisp.ui import motion

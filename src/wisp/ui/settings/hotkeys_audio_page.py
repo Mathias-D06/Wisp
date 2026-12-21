@@ -94,7 +94,7 @@ class HotkeysAudioPage(SettingsPage):
         self.test_result = QLabel()
         self.test_result.setWordWrap(True)
         audio_form.addRow(self.test_result)
-        self.save_debug = QCheckBox("Save the audio and screenshots sent to Gemini "
+        self.save_debug = QCheckBox("Save the audio and screenshots passed to Antigravity CLI "
                                     "(for troubleshooting)")
         self.save_debug.setToolTip("Each voice turn and dictation is saved as a WAV file, and "
                                    "each Screen Assist screenshot as a JPEG, in "
@@ -188,7 +188,7 @@ def describe_mic_test(pcm: bytes, source: str, channels: list[float], saved) -> 
     level = rms_dbfs(samples)
     peak = 20 * np.log10(max(float(np.max(np.abs(samples))), 1e-6))
     if has_speech(pcm):
-        verdict = "Speech heard — this is what Gemini receives."
+        verdict = "Speech heard — this is what Antigravity CLI receives."
     elif peak < -60:
         verdict = ("The microphone is silent. Check that it isn't muted (keyboard mute key, "
                    "Windows sound settings) and that the right microphone is selected.")

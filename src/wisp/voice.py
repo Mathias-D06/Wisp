@@ -13,7 +13,7 @@ from collections.abc import Callable
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
-from wisp.ai.gemini import NO_KEY_MESSAGE
+from wisp.ai.agy import NO_AGY_MESSAGE as NO_KEY_MESSAGE
 from wisp.audio.capture import MicCapture, MicError
 from wisp.audio.playback import Player
 from wisp.live.session import LiveCallbacks, LiveState
@@ -209,7 +209,7 @@ class VoiceController(QObject):
 
     def retry(self) -> None:
         """Try the voice connection again after an error."""
-        self._tell("Reconnecting to Gemini…")
+        self._tell("Retrying Antigravity CLI…")
         self.live.connect()
 
     def on_hotkey(self, name: str, kind: str) -> None:
@@ -322,7 +322,7 @@ class VoiceController(QObject):
     def compute_visual(self) -> tuple[str, float, str]:
         live = self.live_state
         if live == LiveState.NO_KEY.value:
-            return "offline", 0.0, "Add your API key"
+            return "offline", 0.0, "Install agy CLI"
         if live == LiveState.ERROR.value:
             return "error", 0.0, self.live_detail or "Error"
         if live == LiveState.OFFLINE.value:

@@ -671,3 +671,36 @@ acceptance step needs real hardware/API key and is listed in `MANUAL_TESTS.md` (
 - 2026-12-20: `lantern_note`'s description tells the model to pass only the note's content, not the request
   phrase ("note for Lantern"), and to ask for the content when there is none: the first real note saved just
   the trigger words.
+- 2026-12-20: UI redesign, branch `ui-redesign` (D-063). Theme system first: style token sets (Classic = the old
+  look, default), the live Style/Mode/Reduce transparency switcher in Settings → Loadout, painted shadows and
+  backdrops, bundled OFL fonts, `--theme`/`--mode`, `--test-mode` with test controls; evidence
+  `tests/test_themes.py`, `tests/test_ui_design.py`. Before screenshots in `docs/ui-redesign/before/`.
+- 2026-12-20: UI redesign showcase styles on `ui-redesign` (D-063): Glassmorphism (`glass`), Neumorphism
+  (`neumorphism`), Bauhaus (`bauhaus`, fixed accent, uppercase headings), Material 3 Expressive (`material`),
+  and Aurora (`aurora`, dark-only), each with its own orb painter, palette, springs, and (where used) painted
+  backdrop; screenshots in `docs/ui-redesign/{glass,neumorphism,bauhaus,material,aurora}/`; perf via
+  `spikes/theme_perf.py 20` (1.50–1.63 s start-up, 2.50–5.08 % idle CPU, 7–13 ms style apply); 766 passed, 4 skipped.
+- 2026-12-20: Branch `ui-redesign` (D-064): migrated all AI features (voice/chat `AgySessionManager`, dictation,
+  Screen Assist & Watch mode `AgyAssistModel`) off `google-genai`/API keys to the Antigravity CLI (`agy`) plus
+  local Windows SAPI TTS; added editable model dropdowns including a dedicated Dictation model dropdown and
+  dynamic `agy models` refresh; added Dynamic Edge-aware Island positioning (`top-right` default, 5 positions,
+  `ConfirmCard` top-right); added smooth reduce-motion-compliant animations (`slide_fade_in`,
+  `window_slide_fade`, `smooth_scroll`, sliding tab pill, `BarChart` wave, `ToggleSwitch` spring, `IconButton`
+  hover, Island `hover_t` + row rise); updated `--self-check` (15/15 ok) and tests (768 passed, 4 skipped);
+  updated `.handoff/NEON-REPORT-20261220-183339.md` for Claude's review before merging to `main`.
+- 2026-12-21: Branch `ui-redesign` (D-064): added dedicated **Settings → Appearance** page
+  (`ui/settings/appearance_page.py`) with Style, Mode, Accent, Reduce transparency, Wallpaper, Animation style
+  preset (`off`/`subtle`/`normal`/`snappy`/`expressive`), Animation speed slider (50–200 %), Reduce motion,
+  and 4 per-category animation toggles; wired through `motion.py` and `spring.py`, live-synced with
+  `LoadoutPage`; verified with `ruff`, `--self-check` (15/15 ok), `settings_appearance.png`, and 771 passed / 4 skipped.
+- 2026-12-21: Branch `ui-redesign` (D-064): overhauled **Liquid Glass** (`liquid_glass`) to resemble Apple
+  iOS 26 / macOS Tahoe Liquid Glass — neutral crystalline palette (obsidian/graphite dark, silver-white
+  light), real Windows 11 Acrylic (`DWMSBT_TRANSIENTWINDOW`, `Tokens.acrylic`), native `QPainter` convex
+  meniscus gloss + diagonal dual-corner specular rims (`GLASS_OVERLAYS`, `ISLAND_GLASS`), outer-only shadows
+  for translucent surfaces (`surface.py`), capsule pill geometry (fixed `QPushButton` and `Chip` QSS radius
+  clamping in `panel.py`/`surface.py`), and crystal optical lens orb (6 states). Verified: `ruff` clean,
+  `--self-check` 15/15 ok, 151/151 theme/UI/island/settings tests, visually inspected dark & light renders in
+  `docs/ui-redesign/liquid_glass/{dark,light}/`.
+- 2026-12-21: Claude reviewed the Neon hand-off (D-065): agy calls sandboxed with agy's own commands, writes
+  and URL fetches denied (was `--dangerously-skip-permissions`), `google-genai` kept for the tests only,
+  README and user guide updated, screenshots recompressed; `ui-redesign` merged into `main`.

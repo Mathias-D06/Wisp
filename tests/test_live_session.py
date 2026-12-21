@@ -262,7 +262,7 @@ async def test_no_key_reports_add_key(db):
     try:
         e.manager.begin_turn()
         await until(lambda: e.manager.state == LiveState.NO_KEY)
-        assert "API key" in e.manager.state_detail
+        assert "Antigravity CLI" in e.manager.state_detail
         assert e.server.configs == []
     finally:
         e.close()
@@ -519,4 +519,4 @@ def test_bad_key_close_reason_gives_the_key_message():
     and the reason "API key not valid. Please pass a valid API key."."""
     exc = errors.APIError(1007, "API key not valid. Please pass a valid API key.")
     kind, message = classify_error(exc, used_handle=False)
-    assert kind == "fatal" and message.startswith("Google rejected this API key")
+    assert kind == "fatal" and "api key" in message.lower()

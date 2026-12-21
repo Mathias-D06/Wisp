@@ -1,6 +1,6 @@
 # Wisp user guide
 
-Wisp is a voice assistant for Windows 10 and 11 built on Google's Gemini Live API. You hold a
+Wisp is a voice assistant for Windows 10 and 11 powered by Gemini through the Antigravity CLI. You hold a
 key, talk, and it answers out loud. It can also act on your PC: it opens apps, switches and
 closes windows, clicks buttons by name, searches the web, manages files, to-dos, reminders and
 routines, controls volume and music, and remembers facts you tell it. It also adds:
@@ -18,8 +18,8 @@ routines, controls volume and music, and remembers facts you tell it. It also ad
   takes the keyboard from the app you're typing in, clicks beside it reach the app
   underneath, and it hides while a full-screen app or game is in front. When nothing is
   happening it slides up out of view after a few seconds (Settings → General); rest the pointer
-  on the top edge of the screen above its spot to bring it back. The Island works without an
-  API key.
+  on the top edge of the screen above its spot to bring it back. The Island works without the
+  Antigravity CLI.
 
 Everything Wisp stores stays on your PC, in `%APPDATA%\Wisp`.
 
@@ -33,8 +33,8 @@ use a solid background. Before-and-after screenshots of the UI are in
 - Windows 10 version 1809 or later, or Windows 11, 64-bit.
 - A microphone and speakers. Use headphones if you turn on always-listening mode, so Wisp
   doesn't hear itself.
-- A Gemini API key for the voice and AI features (see below). Without a key, the Island, music
-  controls, app launcher and clipboard history still work.
+- The Antigravity CLI (`agy`), installed and signed in, for the voice and AI features (see below).
+  Without it, the Island, music controls, app launcher and clipboard history still work.
 
 ## Install
 
@@ -44,8 +44,8 @@ use a solid background. Before-and-after screenshots of the UI are in
    later in Settings → General.
 2. The installer isn't code-signed, so Windows SmartScreen may say it "protected your PC".
    Choose **More info → Run anyway** only if you got the file from a source you trust.
-3. Wisp starts in the system tray (the coloured orb). With no API key stored, Settings opens
-   on the General tab.
+3. Wisp starts in the system tray (the coloured orb). If it can't find the Antigravity CLI, it
+   says so in a notification.
 
 **Uninstall:** use any one of these.
 - **Start menu → Uninstall Wisp.**
@@ -56,22 +56,16 @@ The uninstaller asks once more, then removes the program, its shortcuts and the
 start-at-sign-in entry. Then it asks whether to delete your data as well (settings, API key,
 memories, to-dos, routines, clipboard history and logs). The default answer is **no**.
 
-## Your Gemini API key
+## The Antigravity CLI
 
-1. Create a key at <https://aistudio.google.com/api-keys>.
-2. In Wisp, open Settings → **General**, paste the key and click **Save and test**. Wisp makes
-   two small test calls, one for each configured model. If both succeed you'll see "Key works…".
-   If a test fails you'll see why, and you can still use **Save without test**.
-3. Wisp encrypts the key with Windows DPAPI for your user account. It is never written to a log
-   and the app only ever shows a masked version.
-
-> **UK, EEA and Switzerland.** Google's Gemini API terms allow only *Paid Services* for users
-> in the European Economic Area, Switzerland and the United Kingdom. Use a key from a Google
-> Cloud project with billing enabled.
-> On the free tier elsewhere, Google may use what you send to improve its products, and human
-> reviewers may read it. With billing enabled, Google says it doesn't use your prompts or
-> responses that way. See <https://ai.google.dev/gemini-api/terms>. You must be 18 or older to
-> use the Gemini API.
+1. Install the Antigravity CLI and run `agy login` once in a terminal.
+2. In Wisp, open Settings → **General** and click **Check CLI & refresh models**. Wisp lists the
+   models agy offers; pick one each for voice and chat, dictation, Screen Assist and (optionally)
+   a fallback.
+3. Every turn runs `agy` in its sandbox, so text that reaches the model from your screen, a file
+   or the web can't run commands on your PC. Wisp's own actions still go through its safety
+   settings and confirmation cards. Spoken replies use the Windows voices installed on your PC.
+4. agy keeps its own history of the conversations Wisp sends it, outside `%APPDATA%\Wisp`.
 
 ## Using Wisp
 
@@ -109,11 +103,11 @@ Things to try:
 
 **Settings** (tray → Settings…):
 
-- **General:** API key, models, language, idle timeout, start with Windows, the Island (show
-  it, which display it sits on, whether it hides when nothing is happening and after how long,
+- **General:** Antigravity CLI status, models (including a separate dictation model), language,
+  idle timeout, start with Windows, the Island (show it, where it sits, which display it sits on, whether it hides when nothing is happening and after how long,
   and whether music keeps it visible), clipboard history size, typing speed (used for Stats).
 - **Accounts:** Google Calendar (see [Google Calendar](#google-calendar)).
-- **Loadout:** the voice (30 Gemini voices), personality (a preset or your own description),
+- **Loadout:** the voice (the Windows voices installed on your PC), personality (a preset or your own description),
   theme and accent colour, **Reduce motion**, the desktop wallpaper, and which skills Wisp may
   use. Wisp also turns its
   animations off when Windows' Animation effects setting is off.

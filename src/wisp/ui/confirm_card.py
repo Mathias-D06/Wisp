@@ -87,7 +87,7 @@ class ConfirmCard(QWidget):
 
     def apply_palette(self, surface: str, border: str) -> None:
         self.setStyleSheet(f"#Card {{ background: {surface}; border: 1px solid {border}; "
-                           f"border-radius: {theme.RADIUS_PANEL}px; }}")
+                           f"border-radius: {theme.current_tokens().radius_panel}px; }}")
 
     def _on_event(self, kind: str, item: PendingAction) -> None:
         if kind == "created":
@@ -119,12 +119,13 @@ class ConfirmCard(QWidget):
             self.hint.setText("Say “yes” or “no”, or click.")
         self.adjustSize()
         screen = QGuiApplication.primaryScreen().availableGeometry()
-        self.move(screen.x() + (screen.width() - self.width()) // 2, screen.y() + 64)
+        # Top-right aligned so the card clears Dynamic Edge at top-centre (D-064)
+        self.move(screen.x() + screen.width() - self.width() - 20, screen.y() + 64)
         appearing = not self.isVisible()
         self.show()
         self.raise_()
         if appearing:
-            motion.window_fade(self, show=True)
+            motion.window_slide_fade(self, show=True, offset_y=-10)
 
     def _fit_summary(self) -> None:
         """As tall as the text up to SUMMARY_MAX_HEIGHT, then it scrolls."""

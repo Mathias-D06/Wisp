@@ -14,7 +14,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWi
 from wisp.ui import chrome, motion, theme
 from wisp.ui.chat import ChatPanel
 from wisp.ui.orb import Orb
-from wisp.ui.widgets import IconButton
+from wisp.ui.widgets import IconButton, name_controls
 
 
 class ConsoleWindow(QWidget):
@@ -46,10 +46,10 @@ class ConsoleWindow(QWidget):
         status_box.addWidget(self.status)
         status_box.addWidget(self.hint)
         self.retry = QPushButton("Retry")
-        self.retry.setToolTip("Connect to Gemini again")
+        self.retry.setToolTip("Retry Antigravity CLI")
         self.retry.clicked.connect(voice.retry)
         self.retry.setVisible(False)
-        self.always = IconButton("listen", "Always listening (uses Gemini's voice detection; "
+        self.always = IconButton("listen", "Always listening (uses local voice detection; "
                                  "headphones recommended)", checkable=True)
         self.always.setChecked(voice.always_listening)
         self.always.toggled.connect(voice.set_always_listening)
@@ -70,6 +70,7 @@ class ConsoleWindow(QWidget):
 
         voice.visual.connect(self._on_visual)
         theme.reveal_scrollbars(self)
+        name_controls(self)
 
     @property
     def _entries(self) -> list[list]:
@@ -108,4 +109,4 @@ class ConsoleWindow(QWidget):
         self.activateWindow()
         self.input.setFocus()
         if first:
-            motion.window_fade(self, show=True)
+            motion.window_slide_fade(self, show=True, offset_y=12)
