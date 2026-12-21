@@ -704,3 +704,5 @@ acceptance step needs real hardware/API key and is listed in `MANUAL_TESTS.md` (
 - 2026-12-21: Claude reviewed the Neon hand-off (D-065): agy calls sandboxed with agy's own commands, writes
   and URL fetches denied (was `--dangerously-skip-permissions`), `google-genai` kept for the tests only,
   README and user guide updated, screenshots recompressed; `ui-redesign` merged into `main`.
+- 2026-12-21: v0.2.0 (styles and Settings → Appearance, the Antigravity CLI backend, Island positions; D-063 to
+  D-065); notes in `docs/releases/v0.2.0.md`, published by CI from the tag.

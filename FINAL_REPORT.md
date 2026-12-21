@@ -1,6 +1,6 @@
 # Wisp — final report
 
-Updated 2026-10-21 · Version 0.1.1 · 12 phases (0–11), then four briefs and two rounds of fixes
+Updated 2026-12-21 · Version 0.2.0 · 12 phases (0–11), then four briefs and two rounds of fixes
 from real use. The first version of this report was written on 2026-10-13, at the end of phase 11.
 
 ## What was built
